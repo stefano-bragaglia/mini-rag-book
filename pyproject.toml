@@ -1,0 +1,114 @@
+[project]
+name = "minirag-book"
+version = "0.1.0"
+description = "Embeddings, vector search and RAG on top of a small relational database, built one chapter at a time in an accompanying book"
+readme = "README.md"
+authors = [
+    { name = "Stefano Bragaglia", email = "stefano-bragaglia@users.noreply.github.com" }
+]
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+dependencies = ["minidb-book>=0.2.0"]
+keywords = ["embeddings", "rag", "vector-search", "hnsw", "mlx", "database", "education", "learning"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Education",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+# Apple Silicon only: real embedding models, a local LLM, and embedding fine-tuning.
+mlx = [
+    "mlx-embeddings; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-embeddings-lora; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-lm; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+
+[project.scripts]
+minirag = "minirag.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/stefano-bragaglia/mini-rag-book"
+Documentation = "https://github.com/stefano-bragaglia/mini-rag-book/blob/main/docs/minirag-book/index.md"
+Source = "https://github.com/stefano-bragaglia/mini-rag-book"
+Issues = "https://github.com/stefano-bragaglia/mini-rag-book/issues"
+
+[dependency-groups]
+dev = ["ruff>=0.15", "pyrefly", "xenon", "coverage"]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "minirag"  # the distribution is "minirag-book"; the import name stays "minirag"
+
+# ---------------------------------------------------------------------------
+# Ruff — linter + formatter
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+src = ["src"]
+extend-exclude = [".idea"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D105", # docstring in magic methods (dunders are not documented)
+    "D107", # docstring in __init__ (the class docstring covers it)
+    "EM", # exception message must not be a string literal
+    "TRY003", # long messages outside the exception class
+    "CPY", # copyright header
+    "COM812", # trailing comma (conflicts with the formatter)
+    "T201", # print
+    "S101", # assert
+    "PLR2004", # magic values in comparisons
+    "PLR0913", # too many arguments
+    "E501", # line too long (the formatter handles it)
+]
+
+[tool.ruff.lint.isort]
+force-single-line = true
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "PT", "SLF001", "PLC0415"]
+"examples/**" = ["INP001"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 5
+
+[tool.ruff.format]
+docstring-code-format = true
+
+# ---------------------------------------------------------------------------
+# Pyrefly — type checker
+# ---------------------------------------------------------------------------
+[tool.pyrefly]
+preset = "strict"
+project-includes = ["src"]
+python-version = "3.14"
+search-path = ["src"]
+
+[tool.pyrefly.errors]
+unused-call-result = false
+
+[tool.coverage.run]
+source = ["minirag"]
+omit = ["*/mlx_backend.py"]  # needs Apple Silicon; see Chapter 2
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true

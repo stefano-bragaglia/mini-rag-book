@@ -1,0 +1,60 @@
+# Chapter 9 — Local Language Models
+
+Retrieval finds passages. To turn them into an *answer* we need a language model. This chapter connects the project to one that runs on your own machine, and does so behind a small interface so that testing, and a future hosted model, need no changes elsewhere.
+
+## 9.1 Running a model with mlx-lm
+
+`mlx-lm` is Apple's package for running and fine-tuning language models with MLX. It downloads a quantized model from the Hugging Face Hub the first time and runs it on the GPU. It can serve the model over HTTP in the *OpenAI chat-completions format*, which many tools speak:
+
+```text
+$ uv sync --extra mlx
+$ uv run mlx_lm.server --model mlx-community/Qwen3-4B-4bit
+```
+
+The server listens on `127.0.0.1:8000` by default. A 4B-parameter model, 4-bit quantized, takes a few GB of memory and answers in seconds on an M4 with 32 GB; `mlx-community/Qwen3-0.6B-4bit` is a smaller choice for trying things out. Check each model's page on the Hub for its licence and its chat format.
+
+> **Box — why a server, not a library call?** Running the model in its own process keeps the application small, keeps the model loaded between questions, and lets you swap the model by restarting a command. The application only needs an HTTP client, which the standard library provides.
+
+## 9.2 The interface
+
+The code needs one capability: *given chat messages, return the reply*.
+
+{{code:src/minirag/llm.py::ChatModel}}
+
+Three implementations:
+
+* `OpenAiChat`, a client built on `urllib` (no dependency), which works with `mlx_lm.server` and with anything else that speaks the same protocol.
+* `ScriptedChat`, a fake that returns canned replies: the whole RAG and evaluation machinery can be *tested* without a model.
+* *A future hosted API class*, a few lines more, if you ever want one.
+
+{{code:src/minirag/llm.py::OpenAiChat}}
+
+Errors are turned into one exception, `LlmError`, with a message for the human. With no server running:
+
+```pycon
+>>> from minirag.llm import OpenAiChat, LlmError, ScriptedChat
+>>> chat = OpenAiChat("http://127.0.0.1:9/v1", model="none", timeout=2)
+>>> try:
+...     chat.complete([{"role": "user", "content": "hi"}])
+... except LlmError as error:
+...     print("LlmError:", str(error)[:48])
+>>> ScriptedChat(["hello"]).complete([{"role": "user", "content": "hi"}])
+```
+
+## 9.3 Prompting for a small model
+
+Small local models follow short, explicit instructions best. Three habits used in the next chapter:
+
+1. **Say what to do when you do not know.** Without it a model improvises.
+2. **Number the sources and ask for numbered citations**, so every claim can be checked.
+3. **Use temperature 0** for answers you want to repeat, and ask for structured output (JSON) only where a program will read it, with a tolerant parser, because small models wrap JSON in prose.
+
+## Questions and exercises
+
+1. Why does the client use a timeout, and what should the application do when it expires?
+2. Why is a *fake* `ChatModel` more than a convenience for tests?
+3. What changes if you want streaming replies, token by token? Which class and which protocol?
+4. *Extend:* add a `HostedChat` class for an API of your choice, reading its key from the macOS Keychain with the standard `security` command, and register it in the factory. (You have to run it yourself.)
+5. *Research:* on the model page of the model you chose, find the licence and the context length. Does your longest prompt fit?
+
+Answers: [Appendix C, Chapter 9](appendix-c-answers.md#chapter-9).

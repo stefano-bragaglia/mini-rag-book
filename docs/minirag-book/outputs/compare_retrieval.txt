@@ -1,0 +1,13 @@
+keyword   mrr=0.729  map=0.645  recall@1=0.500  precision@1=0.643  ndcg@1=0.643  recall@5=0.857  precision@5=0.214  ndcg@5=0.740
+semantic  mrr=0.645  map=0.598  recall@1=0.429  precision@1=0.571  ndcg@1=0.536  recall@5=0.821  precision@5=0.214  ndcg@5=0.662
+hybrid    mrr=0.713  map=0.677  recall@1=0.429  precision@1=0.571  ndcg@1=0.571  recall@5=0.964  precision@5=0.243  ndcg@5=0.766
+
+configuration                                     ndcg@5    recall@5         mrr
+context=True, max_words=80, mode=hybrid            0.766       0.964       0.713
+context=False, max_words=80, mode=hybrid           0.763       0.964       0.710
+context=True, max_words=10, mode=hybrid            0.760       0.893       0.729
+context=False, max_words=10, mode=hybrid           0.756       0.893       0.729
+context=False, max_words=80, mode=semantic         0.672       0.821       0.650
+context=True, max_words=80, mode=semantic          0.662       0.821       0.645
+context=True, max_words=10, mode=semantic          0.658       0.750       0.661
+context=False, max_words=10, mode=semantic         0.608       0.679       0.595

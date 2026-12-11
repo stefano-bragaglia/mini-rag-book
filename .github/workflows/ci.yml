@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v6
+
+      - run: uv python install 3.14
+
+      # Remove this step, and [tool.uv.sources] in pyproject.toml, once minidb-book 0.2.0 is on PyPI.
+      - name: Fetch the sibling minidb project
+        run: git clone --depth 1 https://github.com/stefano-bragaglia/mini-db-book ../mini-db-book
+
+      - run: uv sync
+
+      - run: uv run ruff format --check src tests examples tools
+
+      - run: uv run ruff check src tests examples
+
+      - run: uv run pyrefly check
+
+      - run: uv run coverage run -m examples.run_tests
+
+      - run: uv run coverage report
+
+      - run: uv build

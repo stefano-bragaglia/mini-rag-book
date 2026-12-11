@@ -1,0 +1,122 @@
+# Chapter 14 — The Character Bible
+
+Everything meets here. `CharacterBible` takes a folder of character files and an embedder, keeps a minidb index over them, and offers the operations of the earlier chapters as methods: `search`, `similar`, `duplicates`, `cast_map`, `ask`. A small command line, `minirag`, exposes them. Last, a roadmap for the macOS app this was designed to sit under.
+
+## 14.1 The schema
+
+Two tables, and the foreign key that ties them:
+
+| Table | Columns | Notes |
+|---|---|---|
+| `characters` | `path` (primary key), `name`, `role`, `hash`, `portrait` (`Blob`) | one row per file; the first image becomes the portrait |
+| `chunks` | `path` (→ `characters`, **cascade**), `section`, `position`, `text`, `vec` (`VectorType`) | one row per chunk; a vector index on `vec`, a hash index on `path` |
+
+Deleting a character's row deletes its chunks, by the foreign key's `on_delete="cascade"`, in the same transaction. The lexical (BM25) index and the map from path to name are *derived* from the tables and rebuilt when the bible is opened.
+
+## 14.2 Sync
+
+`sync` is the one operation that touches both the folder and the database. It compares the *content hash* of each file with the stored one:
+
+* a file whose path is not known is **added**;
+* a known path with a different hash is **changed**, and its old chunks are dropped and rebuilt;
+* a stored path with no file is **removed**;
+* a file that cannot be read cleanly is still indexed with what could be read, and the trouble is listed under **problems**.
+
+{{code:src/minirag/bible.py::SyncReport}}
+
+```pycon
+>>> import tempfile
+>>> from pathlib import Path
+>>> from minirag.bible import CharacterBible
+>>> from minirag.demo import write_demo
+>>> from minirag.embedders import HashingEmbedder
+>>> folder = Path(tempfile.mkdtemp())
+>>> _ = write_demo(folder)
+>>> state = Path(tempfile.mkdtemp())
+>>> bible = CharacterBible(folder, HashingEmbedder(), state_dir=state)
+>>> report = bible.sync()
+>>> len(report.added), report.unchanged
+>>> bible.sync().unchanged
+```
+
+The second sync found nothing to do: that is what makes opening a large vault cheap. Now edit one file by hand, break another, delete a third:
+
+```pycon
+>>> ada = folder / "ada-vale.md"
+>>> _ = ada.write_text(ada.read_text() + "\n## Secret\nShe once left the island for a night.\n")
+>>> (folder / "marek-holt.md").write_text("---\nname: Marek\nbroken line\n---\n\n## Fear\nPrison.\n")
+>>> (folder / "ines-calloway.md").unlink()
+>>> report = bible.sync()
+>>> report.changed, report.removed
+>>> report.problems
+```
+
+All three changes were picked up: `ada-vale.md` was re-indexed, `ines-calloway.md` was dropped, and `marek-holt.md` was re-indexed with its broken line ignored and reported. Nothing raised.
+
+## 14.3 Persistence
+
+`state_dir` makes the index survive restarts. It uses minidb's storage (a snapshot plus a write-ahead log) in a sub-folder named after the embedder, so that vectors from different models can never be mixed. Because the *folder* is the truth, losing the state folder only costs a re-sync.
+
+```pycon
+>>> again = CharacterBible(folder, HashingEmbedder(), state_dir=state)
+>>> again.sync().unchanged
+>>> len(again.db.select("chunks")) == len(bible.db.select("chunks"))
+```
+
+A restart found the index as it was and the sync had nothing to do.
+
+## 14.4 Using it
+
+```pycon
+>>> [h.name for h in again.search("who feels guilty about a drowned sibling?", k=3)]
+>>> [s.name for s in again.similar("ada-vale.md", k=2)]
+>>> [p.name for p in again.cast_map(groups=2)][:3]
+```
+
+(For this paraphrase the word-based stand-in embedder does not put Ada in the top three: the gap a real model closes, and the reason for Chapter 5.) `ask` needs a language model; with none configured it says so:
+
+```pycon
+>>> try:
+...     again.ask("Who keeps the lighthouse?")
+... except RuntimeError as error:
+...     print(error)
+```
+
+With a model, from the command line (after `mlx_lm.server`, Chapter 9):
+
+```text
+$ uv run minirag demo ./cast
+$ uv run minirag search ./cast "who is afraid of the sea?" --mode hybrid
+$ uv run minirag similar ./cast ada.md
+$ uv run minirag ask ./cast "Who keeps the lighthouse?" --embedder mlx
+$ uv run minirag eval ./cast
+$ uv run minirag check ./cast          # contradictions, with the local LLM
+$ uv run minirag finetune ./cast       # data and command for Chapter 12
+```
+
+## 14.5 Consistency checks
+
+The author's third problem was contradictions: "Ada lives alone" in one file, "Marek visits Ada on Sundays" in another. The module `consistency.py` does two passes with the local model: *within* a character (ask the model to list statements that contradict each other), and *between* characters that look related (pairs chosen by embedding similarity, so that the number of model calls grows with the cast, not with the cast squared). The demo cast has two contradictions planted on purpose. The model's verdicts are suggestions for the author, not facts: the module returns `Issue` objects with the two passages quoted, and a person decides.
+
+{{code:src/minirag/consistency.py::related_pairs}}
+
+## 14.6 What is not here yet: the macOS app
+
+The design, agreed at the start, is a native macOS app on PyObjC: a unified title bar with a search field at the top right; matches highlighted in the character list and in the selected character; a *similar characters* button; a cast-map button opening a modal; a Search | Ask switch; a consistency-check modal; an evaluation tab. **None of it is in 0.1.0.** It was deferred on purpose: Cocoa cannot run where this book was written, and a user interface built blind is worse than none. What *is* here is everything the app will call, with no Cocoa import anywhere, tested and measured. The 0.2.0 plan:
+
+1. A `ui/` package that holds only PyObjC code, kept out of coverage.
+2. The file-conflict rule of §13.3 (compare the hash read with the hash on disk before saving).
+3. Following renames by `id`.
+4. A numpy backend behind `vectors.py` if the measurements of §6.4 justify the extra size.
+5. Image embeddings.
+
+## Questions and exercises
+
+1. `CharacterBible` keeps its state in `state_dir/<embedder.name>`. What goes wrong if two embedders of the same dimension share one folder?
+2. After `sync`, the lexical index is rebuilt from scratch on open. Why is that cheaper than persisting it, and when would it stop being so?
+3. Trace what happens, step by step, when a user edits a section of one file and `sync` runs. Which rows change?
+4. *Extend:* add a `characters_by_role(role)` method using a minidb query, not a Python loop over rows.
+5. *Measure it:* generate 2,000 character files and time the first sync, a no-change sync, and a sync after one edit. What dominates the first?
+6. *Design:* sketch how the app should handle an edit made in the app while the file changed on disk.
+
+Answers: [Appendix C, Chapter 14](appendix-c-answers.md#chapter-14).

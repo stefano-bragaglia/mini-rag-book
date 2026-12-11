@@ -1,0 +1,6 @@
+Downloading numpy (15.0MiB)
+ Downloaded numpy
+Installed 1 package in 7ms
+pure Python (math.sumprod):    153.7 ms for 20000 x 384
+numpy (matrix @ vector)   :      1.8 ms  (84x faster)
+largest difference between the two: 0.0000

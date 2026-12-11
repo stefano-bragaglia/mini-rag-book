@@ -1,0 +1,7 @@
+build flat  3000 x 64:   0.01 s
+build hnsw  3000 x 64:   9.02 s
+query flat :    2.29 ms, recall@10 = 1.000
+query hnsw :    0.80 ms, recall@10 = 0.610  (ef=10, 2.9x faster)
+query hnsw :    1.21 ms, recall@10 = 0.806  (ef=20, 1.9x faster)
+query hnsw :    2.21 ms, recall@10 = 0.954  (ef=50, 1.0x faster)
+query hnsw :    4.88 ms, recall@10 = 1.000  (ef=200, 0.5x faster)
