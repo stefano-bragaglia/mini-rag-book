@@ -1,4 +1,4 @@
-"""Embed text on Apple Silicon with ``mlx-embeddings``: the real embedder (needs ``pip install minirag-book[mlx]``)."""
+"""Embed text with ``mlx-embeddings``: the real embedder (needs MLX: Apple Silicon, or Linux with the CPU build)."""
 
 import importlib
 from typing import TYPE_CHECKING

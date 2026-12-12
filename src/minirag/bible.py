@@ -34,7 +34,9 @@ if TYPE_CHECKING:
     from minirag.rag import Answer
     from minirag.vectors import Vector
 
-type Mode = Literal["semantic", "keyword", "hybrid"]
+type Mode = Literal["auto", "semantic", "keyword", "hybrid"]
+SMALL_CAST_CHUNKS = 100
+"""Below this many chunks, ``auto`` search uses meaning alone: keyword matches on so little text are mostly noise."""
 MAX_PORTRAIT_BYTES = 5_000_000
 
 
@@ -206,7 +208,7 @@ class CharacterBible:
             if score >= threshold
         ]
 
-    def paths(self, query: str, k: int = 5, mode: Mode = "hybrid") -> list[str]:
+    def paths(self, query: str, k: int = 5, mode: Mode = "auto") -> list[str]:
         """Return the files of the ``k`` best-matching characters, best first.
 
         This is the function that benchmarks measure.
@@ -219,14 +221,19 @@ class CharacterBible:
         ordered = dict.fromkeys(hit.path for hit in self.search(query, k * 4, mode))
         return list(ordered)[:k]
 
-    def search(self, query: str, k: int = 5, mode: Mode = "hybrid") -> list[SearchHit]:
+    def search(self, query: str, k: int = 5, mode: Mode = "auto") -> list[SearchHit]:
         """Return the ``k`` best-matching chunks.
 
         :param query: what to look for.
         :param k: how many chunks to return.
-        :param mode: ``"semantic"`` (by meaning), ``"keyword"`` (BM25) or ``"hybrid"`` (both, fused).
+        :param mode: ``"semantic"`` (by meaning), ``"keyword"`` (BM25), ``"hybrid"`` (both, fused) or ``"auto"``:
+            semantic for a small cast (fewer than ``SMALL_CAST_CHUNKS`` chunks) with a real embedder, hybrid otherwise
+            (a large cast, or the word-based hashing embedder, which needs the keyword half).
         :return: the hits, best first.
         """
+        if mode == "auto":
+            small = len(self.lexical) < SMALL_CAST_CHUNKS
+            mode = "semantic" if small and not self.embedder.name.startswith("hashing") else "hybrid"
         pool = max(k * 4, 20)
         semantic = self._semantic(query, pool) if mode != "keyword" else []
         keyword = self.lexical.search(query, pool) if mode != "semantic" else []
@@ -377,4 +384,6 @@ class _ChunkRetriever:
         :param k: how many passages.
         :return: the passages.
         """
-        return [Passage(str(h.chunk_id), f"{h.name} · {h.section}", h.text) for h in self.bible.search(query, k)]
+        return [
+            Passage(str(h.chunk_id), f"{h.name} · {h.section}", h.text, h.score) for h in self.bible.search(query, k)
+        ]

@@ -2,7 +2,7 @@
 
 *A hands-on companion to* Build Your Own Relational Database in Python.
 
-Version 0.1.0. Code: GPL-3.0-or-later. Text: CC BY 4.0 (see [Licenses](#licenses)).
+Version 0.5.8. Code: GPL-3.0-or-later. Text: CC BY 4.0 (see [Licenses](#licenses)).
 
 <p align="center"><img src="images/mini-rag.gif" alt="mini-rag: a rag doll climbing a vector arrow towards a stack of database discs" width="480"></p>
 
@@ -29,7 +29,8 @@ Version 0.1.0. Code: GPL-3.0-or-later. Text: CC BY 4.0 (see [Licenses](#licenses
 **Part III — The application**
 
 13. [The Vault](13-the-vault.md) — a folder of Markdown as the source of truth
-14. [The Character Bible](14-the-character-bible.md) — sync, search, check, CLI, and the app roadmap
+14. [The Character Bible](14-the-character-bible.md) — sync, search, check, CLI
+15. [The Desktop App](15-the-desktop-app.md) — a PySide6 window over a tested model
 
 **Appendices**
 
@@ -49,10 +50,10 @@ This book teaches how to create embeddings, store and search them, build a RAG s
 | Setting | Value |
 |---|---|
 | Language | Python 3.14 |
-| Dependencies | the standard library and `minidb-book`; MLX packages as an optional extra |
+| Dependencies | `minidb-book`, PySide6 for the window, and MLX in the variant for the machine (platform markers; Metal on Apple Silicon, CPU on Linux). The core itself uses only the standard library |
 | Vector arithmetic | pure Python first; numpy shown as a measurement (Ch. 6) |
 | Linting, typing | ruff `select = ["ALL"]` (as in minidb-book), pyrefly strict, line length 120, complexity ≤ 5 |
-| Size | 14 chapters, 3 appendices, about 3,100 lines of source and 900 of tests and examples |
+| Size | 15 chapters, 3 appendices, about 3,100 lines of source and 900 of tests and examples |
 
 ## Scope
 
@@ -64,11 +65,11 @@ This book teaches how to create embeddings, store and search them, build a RAG s
 |---|---|
 | Hosted embedding and LLM APIs | the design is local-first; the `Embedder` and `ChatModel` protocols make adding one a few lines |
 | Image embeddings | a second model family; the portraits are stored as `Blob`s and left for later |
-| The PyObjC macOS app | cannot be built or tested where the book was written; planned for 0.2.0 ([§14.6](14-the-character-bible.md#146-what-is-not-here-yet-the-macos-app)) |
+| Following renames by `id` | later; see [§14.6](14-the-character-bible.md#146-what-is-not-here) |
 | numpy in the core | keeps the app small; the cost is measured ([§6.4](06-fast-search-hnsw.md#64-where-pure-python-runs-out-numpy)) |
 | Re-ranking with cross-encoders, query rewriting, agents | useful, and each a chapter of its own |
 
-**What could not be verified, stated plainly.** The book was written on Linux without Apple Silicon. The code that calls `mlx-embeddings`, `mlx-lm` and `mlx-embeddings-lora` follows their documentation and was not run; everything else (73 tests, every recorded session and every number in the book) was. Where this matters the text says so in a box, and [Appendix A](appendix-a-setup.md) gives the one-line checks to run.
+**What could not be verified, stated plainly.** The book was written on Linux without Apple Silicon, and the window was tested there (offscreen), not on macOS or Windows. The code that calls `mlx-embeddings`, `mlx-lm` and `mlx-embeddings-lora` follows their documentation and was not run; everything else (the tests, every recorded session and every number in the book) was. Where this matters the text says so in a box, and [Appendix A](appendix-a-setup.md) gives the one-line checks to run.
 
 **A deviation from the usual shape of such books.** The code listings show the *final* files, not a snapshot per chapter. The project grows across chapters, but each chapter's code depends on the whole package, so the listings are included by symbol from the real files and [Appendix B](appendix-b-complete-code.md) holds everything.
 
@@ -94,6 +95,7 @@ flowchart TD
     C13 --> C14[14 Character Bible]
     C10 --> C14
     C12 --> C14
+    C14 --> C15[15 Desktop App]
 ```
 
 ## How the book is verified
@@ -105,7 +107,7 @@ Listings are included from the real source files by `tools/build_book.py`; every
 
 * The **code** (everything in `src/`, `tests/`, `examples/`, `tools/`, and the code listings in this book) is **GPL-3.0-or-later**. This is not a preference: the project depends on `mlx-embeddings`, which is GPL v3, and `mlx-embeddings-lora`, built on it. The *sibling* project minidb-book stays MIT; a GPL project may depend on MIT code.
 * The **book text** is **CC BY 4.0**, as in the companion book. Code listings inside the text are covered by the GPL.
-* The MLX packages are optional extras: without them nothing GPL-only is imported, though the project as distributed remains GPL.
+* The MLX packages are regular dependencies where they exist, and the project is GPL anyway.
 
 *Not legal advice; if licensing matters to you, read the texts of the licences.*
 

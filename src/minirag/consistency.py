@@ -14,7 +14,9 @@ if TYPE_CHECKING:
 
 REPLY_FORMAT = (
     'Reply with JSON only: {"issues": [{"description": "...", "quotes": ["exact words from the text", "..."]}]}. '
-    'If there is no contradiction reply {"issues": []}. Report only real contradictions, not missing information.'
+    'If there is no contradiction reply {"issues": []}. Report only real contradictions, not missing information. '
+    "A goal, an arc or an epiphany describes how the character changes during the story: it never contradicts "
+    "how the character starts out."
 )
 ONE_PROMPT = (
     "You proofread a character bible for a novel. Find statements about the character that contradict each other. "
@@ -52,7 +54,7 @@ def check_all(llm: ChatModel, bible: CharacterBible) -> list[Issue]:
         issues += check_character(llm, bible.character(path))
     for a, b in related_pairs(bible):
         issues += check_pair(llm, bible.character(a), bible.character(b))
-    return issues
+    return _distinct(issues)
 
 
 def check_character(llm: ChatModel, character: Character) -> list[Issue]:
@@ -76,7 +78,8 @@ def check_pair(llm: ChatModel, first: Character, second: Character) -> list[Issu
     :param llm: the model that proofreads.
     :param first: one character.
     :param second: the other.
-    :return: the issues found.
+    :return: the issues found, without those whose quotes come from one character only; a contradiction inside one of them is the
+        job of :func:`check_character`.
     :raises LlmError: if the model fails or answers in an unusable format.
     """
     entries = f"# {first.name}\n\n{first.text}\n\n# {second.name}\n\n{second.text}"
@@ -84,7 +87,8 @@ def check_pair(llm: ChatModel, first: Character, second: Character) -> list[Issu
         {"role": "system", "content": PAIR_PROMPT + REPLY_FORMAT},
         {"role": "user", "content": entries},
     ]
-    return _issues(llm, messages, (first.path, second.path))
+    found = _issues(llm, messages, (first.path, second.path))
+    return [i for i in found if not i.quotes or (_quotes_in(i, first.text) and _quotes_in(i, second.text))]
 
 
 def related_pairs(bible: CharacterBible) -> list[tuple[str, str]]:
@@ -104,6 +108,30 @@ def related_pairs(bible: CharacterBible) -> list[tuple[str, str]]:
             if _mentions(texts[a], bible.names[b]) or _mentions(texts[b], bible.names[a]):
                 pairs.append((a, b))  # noqa: PERF401 - the condition spans two directions
     return pairs
+
+
+def _distinct(issues: list[Issue]) -> list[Issue]:
+    """Drop issues that quote the same words as an earlier one."""
+    seen: set[frozenset[str]] = set()
+    kept: list[Issue] = []
+    for issue in issues:
+        key = frozenset(_plain(q) for q in issue.quotes)
+        if key and key in seen:
+            continue
+        seen.add(key)
+        kept.append(issue)
+    return kept
+
+
+def _plain(text: str) -> str:
+    """Lower-case ``text`` without a leading ``Section:`` label and without surrounding punctuation."""
+    return " ".join(re.sub(r"^\s*\w+:\s+", "", text).lower().split()).strip(" .\"'")
+
+
+def _quotes_in(issue: Issue, text: str) -> bool:
+    """Tell whether at least one of the issue's quotes appears in ``text``."""
+    plain = _plain(text)
+    return any(_plain(q) and _plain(q) in plain for q in issue.quotes)
 
 
 def _issues(llm: ChatModel, messages: list[Message], paths: tuple[str, ...]) -> list[Issue]:

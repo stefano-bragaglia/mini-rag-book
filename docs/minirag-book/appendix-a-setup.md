@@ -1,4 +1,4 @@
-[🏠 Contents](index.md) · [← Previous: Chapter 14 — The Character Bible](14-the-character-bible.md)
+[🏠 Contents](index.md) · [← Previous: Chapter 15 — The Desktop App](15-the-desktop-app.md)
 
 # Appendix A — Setup
 
@@ -12,23 +12,23 @@ $ uv sync
 $ uv run python -m examples.run_tests
 ```
 
-Until `minidb-book` 0.2.0 is published on PyPI, the project expects the minidb repository as a *sibling* folder named `mini-db-book` (see `[tool.uv.sources]` in `pyproject.toml`). Delete that table once 0.2.0 is on PyPI.
+One package, `minirag-book` (import `minirag`), for every platform. Besides `minidb-book` it installs PySide6 (the window) and MLX in the variant that fits the machine: on Apple Silicon `mlx` brings its Metal backend; on Linux the CPU build is requested (for an NVIDIA GPU, install `mlx[cuda12]` or `mlx[cuda13]` yourself; not tried here alongside the CPU build); on an Intel Mac or Windows MLX is skipped, and the default `--embedder auto` falls back to the hashing embedder with a warning (it only matches words the question and the text share: "financial" will not find "debts"). The window shows the active embedder in its status bar. The tests need no display: Qt draws offscreen (`QT_QPA_PLATFORM=offscreen`; the continuous-integration job sets it).
 
 Everything in Chapters 1–14 shown as a recorded session runs with this install: no model, no network.
 
-## A.2 The MLX extras (Apple Silicon)
+## A.2 The MLX packages
 
 ```text
-$ uv sync --extra mlx
+$ uv sync   # installs the MLX variant for this machine
 $ uv run python
 >>> from minirag.factory import make_embedder
 >>> from minirag.vectors import cosine
->>> e = make_embedder("mlx")   # mlx-community/all-MiniLM-L6-v2-4bit
+>>> e = make_embedder("mlx")   # mlx-community/Qwen3-Embedding-0.6B-8bit
 >>> a, b, c = e.embed_documents(["the old sailor drowned", "an elderly mariner lost his life", "the bakery opens at six"])
 >>> e.dim, round(cosine(a, b), 2), round(cosine(a, c), 2)
 ```
 
-You should see `384`, a high number for the paraphrase pair and a low one for the unrelated pair. If the library has changed its interface, `MlxEmbedder._encode` in `mlx_backend.py` is the one place to adjust.
+You should see `1024`, a high number for the paraphrase pair and a low one for the unrelated pair. If the library has changed its interface, `MlxEmbedder._encode` in `mlx_backend.py` is the one place to adjust.
 
 ## A.3 A local language model
 

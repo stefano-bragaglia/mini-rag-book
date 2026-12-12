@@ -231,7 +231,7 @@ numpy (matrix @ vector)   :      1.8 ms  (84x faster)
 largest difference between the two: 0.0000
 ```
 
-That 84-fold difference is why serious vector stores use compiled code. We kept the core pure Python for two reasons: the book is about *how it works*, and a macOS app stays small without numpy ([Chapter 14](14-the-character-bible.md)). The vector functions sit behind a handful of names in `vectors.py`, so swapping in numpy later is a local change. The script that measured this, `examples/numpy_vs_python.py`, is in [Appendix B](appendix-b-complete-code.md#examplesnumpy_vs_pythonpy).
+That 84-fold difference is why serious vector stores use compiled code. We kept the core pure Python for two reasons: the book is about *how it works*, and a desktop app stays small without numpy ([Chapter 14](14-the-character-bible.md)). The vector functions sit behind a handful of names in `vectors.py`, so swapping in numpy later is a local change. The script that measured this, `examples/numpy_vs_python.py`, is in [Appendix B](appendix-b-complete-code.md#examplesnumpy_vs_pythonpy).
 
 ## Questions and exercises
 

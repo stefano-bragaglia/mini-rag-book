@@ -9,6 +9,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from minirag import consistency
 from minirag import finetune
@@ -46,6 +47,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if body["model"] == "broken":
             payload = b'{"unexpected": true}'
+        elif body["model"] == "thinking":
+            message = {"content": None, "reasoning": "let me think"}
+            payload = json.dumps({"choices": [{"message": message, "finish_reason": "length"}]}).encode()
+        elif body["model"] == "switch":
+            payload = json.dumps(
+                {"choices": [{"message": {"content": json.dumps(body["chat_template_kwargs"])}}]}
+            ).encode()
+        elif body["model"] == "limit":
+            payload = json.dumps({"choices": [{"message": {"content": str(body["max_tokens"])}}]}).encode()
         else:
             reply = f"seen {len(body['messages'])} messages; auth={self.headers.get('Authorization')}"
             payload = json.dumps({"choices": [{"message": {"content": reply}}]}).encode()
@@ -77,6 +87,22 @@ class LlmTests(unittest.TestCase):
             with self.assertRaises(LlmError):
                 OpenAiChat(url, "broken").complete([{"role": "user", "content": "hi"}])
 
+    def test_a_model_that_only_thinks_is_reported_not_returned_as_none(self) -> None:
+        with _Server() as url, self.assertRaisesRegex(LlmError, "no answer.*finish_reason=length.*thinking"):
+            OpenAiChat(url, "thinking").complete([{"role": "user", "content": "hi"}])
+
+    def test_the_thinking_allowance_is_added_to_the_limit(self) -> None:
+        with _Server() as url:
+            messages = [{"role": "user", "content": "hi"}]
+            assert OpenAiChat(url, "limit").complete(messages, max_tokens=100) == "4196"
+            assert OpenAiChat(url, "limit", thinking_tokens=0).complete(messages, max_tokens=100) == "100"
+
+    def test_thinking_is_switched_off_unless_asked_for(self) -> None:
+        with _Server() as url:
+            messages = [{"role": "user", "content": "hi"}]
+            assert json.loads(OpenAiChat(url, "switch").complete(messages)) == {"enable_thinking": False}
+            assert json.loads(OpenAiChat(url, "switch", think=True).complete(messages)) == {"enable_thinking": True}
+
     def test_unreachable_server_and_bad_url(self) -> None:
         with self.assertRaises(LlmError):
             OpenAiChat("http://127.0.0.1:9/v1", timeout=1).complete([])
@@ -95,7 +121,7 @@ class _FixedRetriever:
     def __init__(self, passages: list[Passage]) -> None:
         self.passages = passages
 
-    def retrieve(self, query: str, k: int) -> list[Passage]:  # noqa: ARG002
+    def retrieve(self, query: str, k: int) -> list[Passage]:
         return self.passages[:k]
 
 
@@ -128,6 +154,11 @@ class RagTests(unittest.TestCase):
         answer = RagPipeline(_FixedRetriever([]), llm).answer("Anything?")
         assert answer.text == NO_ANSWER
         assert llm.calls == []
+
+    def test_extract_json_ignores_what_follows_the_object(self) -> None:
+        assert extract_json('{"a": 1}\n\nNote: {"b": 2} was also considered.') == {"a": 1}
+        assert extract_json('{see below} {"a": 3}') == {"a": 3}
+        assert extract_json('{"a": 1} trailing }') == {"a": 1}
 
     def test_extract_json_from_chatty_replies(self) -> None:
         assert extract_json('Sure!\n```json\n{"a": [1, 2]}\n```\nDone.') == {"a": [1, 2]}
@@ -235,6 +266,16 @@ class BibleTests(unittest.TestCase):
         report = self._bible().sync()
         assert "new.md" in report.problems
 
+    def test_auto_is_semantic_for_a_small_cast_with_a_real_embedder(self) -> None:
+        bible = self._bible()
+        bible.sync()
+        query = "bribes lighthouse"
+        assert bible.search(query, 5) == bible.search(query, 5, "hybrid")  # the hashing embedder needs keywords
+        bible.embedder.name = "mlx-pretend"
+        assert bible.search(query, 5) == bible.search(query, 5, "semantic")
+        with mock.patch("minirag.bible.SMALL_CAST_CHUNKS", 1):
+            assert bible.search(query, 5) == bible.search(query, 5, "hybrid")
+
     def test_search_modes(self) -> None:
         bible = self._bible()
         bible.sync()
@@ -326,6 +367,18 @@ class ConsistencyTests(unittest.TestCase):
         )
         assert consistency.check_pair(ScriptedChat(['{"issues": "none"}']), a, b) == []
 
+    def test_a_pair_issue_must_quote_both_characters(self) -> None:
+        ada, marek = self.bible.character("ada-vale.md"), self.bible.character("marek-holt.md")
+        inside_ada = '{"issues": [{"description": "x", "quotes": ["Ada lives alone and never leaves the island."]}]}'
+        assert consistency.check_pair(ScriptedChat([inside_ada]), ada, marek) == []
+
+    def test_check_all_reports_the_same_contradiction_once(self) -> None:
+        reply = '{"issues": [{"description": "x", "quotes": ["Notes: Ada lives alone and never leaves the island."]}]}'
+        again = '{"issues": [{"description": "y", "quotes": ["ada lives alone and never leaves the island"]}]}'
+        llm = ScriptedChat(lambda messages: reply if "# Ada Vale" in messages[1]["content"][:12] else again)
+        found = consistency.check_all(llm, self.bible)
+        assert [i.description for i in found] == ["x"]
+
     def test_check_all_runs_every_check(self) -> None:
         llm = ScriptedChat(lambda _: '{"issues": []}')
         assert consistency.check_all(llm, self.bible) == []
@@ -390,6 +443,60 @@ class FinetuneTests(unittest.TestCase):
         assert finetune.run(["python3", "-c", "raise SystemExit(3)"]) == 3
 
 
+class AutoEmbedderTests(unittest.TestCase):
+    def test_auto_uses_mlx_when_it_works(self) -> None:
+        fake = HashingEmbedder(8)
+        with mock.patch("minirag.factory._mlx_embedder", return_value=fake):
+            assert make_embedder("auto") is fake
+
+    def test_auto_falls_back_to_hashing_and_says_so(self) -> None:
+        with (
+            mock.patch("minirag.factory._mlx_embedder", side_effect=OSError("no network")),
+            self.assertWarnsRegex(UserWarning, "hashing embedder.*no network|no network.*hashing embedder"),
+        ):
+            assert make_embedder("auto").name.startswith("hashing")
+
+    def test_the_command_line_default_is_auto(self) -> None:
+        with (
+            mock.patch("minirag.factory._mlx_embedder", side_effect=ImportError("none")),
+            self.assertWarns(UserWarning),
+        ):
+            assert main(["sync", self.make_vault()]) == 0
+
+    def make_vault(self) -> str:
+        folder = tempfile.mkdtemp()
+        write_demo(Path(folder))
+        return folder
+
+
+class MlxHookTests(unittest.TestCase):
+    def test_missing_mlx_libraries_say_where_it_runs(self) -> None:
+        error = ModuleNotFoundError("No module named 'mlx_embeddings'", name="mlx_embeddings")
+        with (
+            mock.patch("minirag.mlx_backend.MlxEmbedder", side_effect=error),
+            self.assertRaisesRegex(ImportError, "Apple Silicon"),
+        ):
+            make_embedder("mlx")
+
+    def test_other_missing_modules_are_not_hidden(self) -> None:
+        error = ModuleNotFoundError("No module named 'something'", name="something")
+        with (
+            mock.patch("minirag.mlx_backend.MlxEmbedder", side_effect=error),
+            self.assertRaisesRegex(ModuleNotFoundError, "something"),
+        ):
+            make_embedder("mlx")
+
+    def test_app_command_starts_the_window(self) -> None:
+        with mock.patch("minirag.ui.app.run", return_value=0) as run:
+            self.assertEqual(main(["app", self.make_vault(), "--embedder", "hashing"]), 0)
+        run.assert_called_once()
+
+    def make_vault(self) -> str:
+        folder = tempfile.mkdtemp()
+        write_demo(Path(folder))
+        return folder
+
+
 class CliTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp())
@@ -400,8 +507,23 @@ class CliTests(unittest.TestCase):
     def run_cli(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = main(argv)
+            status = main([*argv, "--embedder", "hashing"] if argv and argv[0] not in {"demo", "app"} else argv)
         return status, out.getvalue(), err.getvalue()
+
+    def test_the_index_is_kept_in_the_vault_unless_told_otherwise(self) -> None:
+        kept = Path(self.vault) / ".minirag"
+        assert "added 8" in self.run_cli("sync", self.vault)[1]
+        assert kept.is_dir()
+        assert "added 0" in self.run_cli("sync", self.vault)[1]
+        elsewhere = Path(tempfile.mkdtemp())
+        self.run_cli("sync", self.vault, "--state", str(elsewhere))
+        assert any(elsewhere.iterdir())
+
+    def test_no_state_keeps_nothing(self) -> None:
+        vault = tempfile.mkdtemp()
+        write_demo(Path(vault))
+        assert "added 8" in self.run_cli("sync", vault, "--no-state")[1]
+        assert not (Path(vault) / ".minirag").exists()
 
     def test_sync_search_similar_map_eval(self) -> None:
         assert "added 8" in self.run_cli("sync", self.vault)[1]

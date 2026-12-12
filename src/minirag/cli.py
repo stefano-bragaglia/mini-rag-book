@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 from minirag import consistency
 from minirag import finetune
+from minirag.appmodel import AppModel
+from minirag.appmodel import describe_answer
 from minirag.bible import CharacterBible
 from minirag.demo import benchmark as demo_benchmark
 from minirag.demo import write_demo
@@ -46,8 +48,12 @@ def _bible(args: argparse.Namespace, *, llm: bool = False) -> CharacterBible:
 
 
 def _synced(args: argparse.Namespace, *, llm: bool = False) -> tuple[CharacterBible, SyncReport]:
-    state = Path(args.state) if args.state else None
-    model = OpenAiChat(args.llm_url, args.llm_model) if llm else None
+    state = None if args.no_state else Path(args.state) if args.state else Path(args.vault) / ".minirag"
+    model = (
+        OpenAiChat(args.llm_url, args.llm_model, thinking_tokens=args.llm_thinking_tokens, think=args.llm_think)
+        if llm
+        else None
+    )
     bible = CharacterBible(
         Path(args.vault), make_embedder(args.embedder), llm=model, state_dir=state, index_kind=args.index
     )
@@ -57,11 +63,15 @@ def _synced(args: argparse.Namespace, *, llm: bool = False) -> tuple[CharacterBi
     return bible, report
 
 
+def _app(args: argparse.Namespace) -> int:
+    from minirag.ui.app import run  # noqa: PLC0415 - imported late: Qt is only needed for the window
+
+    return run(AppModel(_bible(args, llm=True)))
+
+
 def _ask(args: argparse.Namespace) -> int:
     answer = _bible(args, llm=True).ask(args.question, args.k)
-    print(answer.text)
-    for number in answer.cited:
-        print(f"  [{number}] {answer.passages[number - 1].title}")
+    print(describe_answer(answer))
     if answer.invalid:
         print(f"warning: the answer cites sources that do not exist: {list(answer.invalid)}", file=sys.stderr)
     return 0
@@ -117,19 +127,31 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("vault", help="the folder of Markdown character files")
-    common.add_argument("--embedder", default="hashing", help="hashing[:dim] or mlx[:model-id] (default: hashing)")
-    common.add_argument("--state", help="a folder to keep the index in between runs")
+    common.add_argument(
+        "--embedder",
+        default="auto",
+        help="auto, hashing[:dim] or mlx[:model-id] (default: auto: MLX if it works, else hashing)",
+    )
+    common.add_argument(
+        "--state", help="the folder that keeps the embeddings and index between runs (default: .minirag in the vault)"
+    )
+    common.add_argument("--no-state", action="store_true", help="keep them in memory only: rebuilt on every run")
     common.add_argument("--index", default="hnsw", choices=["hnsw", "flat", "none"])
     common.add_argument(
-        "--llm-url", default="http://127.0.0.1:8000/v1", help="an OpenAI-compatible server, e.g. mlx_lm.server"
+        "--llm-url", default="http://127.0.0.1:8080/v1", help="an OpenAI-compatible server, e.g. mlx_lm.server"
     )
-    common.add_argument("--llm-model", default="default")
+    common.add_argument("--llm-model", default="default_model")
+    common.add_argument("--llm-think", action="store_true", help="let a model that can think do so (slower)")
+    common.add_argument(
+        "--llm-thinking-tokens", type=int, default=4096, help="extra tokens for models that think before answering"
+    )
     sub.add_parser("demo", help="write a demo cast and golden set into VAULT").add_argument("vault")
+    sub.add_parser("app", parents=[common], help="open the Character Bible window")
     sub.add_parser("sync", parents=[common], help="index the vault and report what changed")
     search = sub.add_parser("search", parents=[common], help="find the best-matching chunks")
     search.add_argument("query")
     search.add_argument("-k", type=int, default=5)
-    search.add_argument("--mode", default="hybrid", choices=["semantic", "keyword", "hybrid"])
+    search.add_argument("--mode", default="auto", choices=["auto", "semantic", "keyword", "hybrid"])
     similar = sub.add_parser("similar", parents=[common], help="find characters like one character")
     similar.add_argument("path")
     similar.add_argument("-k", type=int, default=5)
@@ -169,6 +191,7 @@ def _sync(args: argparse.Namespace) -> int:
 
 
 COMMANDS: dict[str, Command] = {
+    "app": _app,
     "ask": _ask,
     "check": _check,
     "demo": _demo,

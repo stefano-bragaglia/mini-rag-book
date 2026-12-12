@@ -113,7 +113,7 @@ class Bm25Index[K: Hashable]:
         :param text: its text.
         """
         self.remove(key)
-        counts = Counter(tokenize(text))
+        counts = Counter(_terms(text))
         self._docs[key] = counts
         self._total_length += counts.total()
         for word in counts:
@@ -141,7 +141,7 @@ class Bm25Index[K: Hashable]:
         :return: ``(key, score)`` pairs, best first; documents sharing no word with the query are left out.
         """
         scores: dict[K, float] = {}
-        for word in set(tokenize(query)):
+        for word in dict.fromkeys(_terms(query)):
             for key in self._postings.get(word, ()):
                 scores[key] = scores.get(key, 0.0) + self._score(word, key)
         return heapq.nlargest(k, scores.items(), key=lambda item: item[1])
@@ -166,7 +166,7 @@ class Bm25Index[K: Hashable]:
 >>> index.add("marek", "Marek bribes harbour officials and has no friends")
 >>> index.add("ines", "Ines paints portraits of drowned sailors")
 >>> [(key, round(score, 2)) for key, score in index.search("who bribes officials", k=2)]
-[('marek', 1.92)]
+[('marek', 2.02)]
 ```
 
 ## 8.5 Fusing two rankings

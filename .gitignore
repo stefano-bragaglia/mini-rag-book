@@ -11,3 +11,5 @@ wheels/
 
 .DS_Store
 .idea/
+/cast/.minirag/
+/cast/

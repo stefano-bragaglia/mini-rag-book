@@ -10,7 +10,7 @@ Where does the author's work live? Not in a database file nobody can open, but i
 | Vectors in the files? | never | they depend on the model; a new model must not touch the author's text |
 | Format | Markdown with a small front matter | readable raw, parsed by a few lines of code |
 | Hand edits | tolerated; load what can be read, report the rest | an app that refuses a file because of a typo loses the author's trust |
-| Renames | the `id` in the front matter is kept for this purpose; **version 0.1.0 does not use it yet**: a renamed file is indexed as a delete plus an add, which costs only a re-embedding | the app of 0.2.0 will follow moves by `id` |
+| Renames | the `id` in the front matter is kept for this purpose; **this version does not use it yet**: a renamed file is indexed as a delete plus an add, which costs only a re-embedding | a later version could follow moves by `id` |
 | Unknown front-matter keys | preserved on save | other tools (Obsidian, scripts) may add their own |
 | Images | files beside the Markdown, referenced from the front matter | portraits stay ordinary image files |
 

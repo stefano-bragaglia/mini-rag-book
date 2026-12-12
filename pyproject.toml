@@ -1,6 +1,6 @@
 [project]
 name = "minirag-book"
-version = "0.1.0"
+version = "0.5.8"
 description = "Embeddings, vector search and RAG on top of a small relational database, built one chapter at a time in an accompanying book"
 readme = "README.md"
 authors = [
@@ -9,7 +9,17 @@ authors = [
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.14"
-dependencies = ["minidb-book>=0.2.0"]
+# One package for every platform. MLX is installed in the variant that fits the machine: on Apple Silicon `mlx` brings
+# its own Metal backend; on Linux the CPU build is requested (use `pip install "mlx[cuda12]"` instead for an NVIDIA GPU).
+# Elsewhere (Intel Macs, Windows) MLX is skipped and the hashing embedder or an OpenAI-compatible server is used.
+dependencies = [
+    "minidb-book>=0.2.0",
+    "PySide6-Essentials>=6.10",
+    "mlx-embeddings; (sys_platform == 'darwin' and platform_machine == 'arm64') or sys_platform == 'linux'",
+    "mlx-embeddings-lora; (sys_platform == 'darwin' and platform_machine == 'arm64') or sys_platform == 'linux'",
+    "mlx-lm; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-lm[cpu]; sys_platform == 'linux'",
+]
 keywords = ["embeddings", "rag", "vector-search", "hnsw", "mlx", "database", "education", "learning"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -23,14 +33,6 @@ classifiers = [
     "Topic :: Education",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
-]
-
-[project.optional-dependencies]
-# Apple Silicon only: real embedding models, a local LLM, and embedding fine-tuning.
-mlx = [
-    "mlx-embeddings; sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "mlx-embeddings-lora; sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "mlx-lm; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
 [project.scripts]
@@ -84,8 +86,10 @@ force-single-line = true
 convention = "pep257"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["D", "PT", "SLF001", "PLC0415"]
+"tests/**" = ["TC001", "TC002", "TC003", "ANN401", "ARG002", "ARG005", "FBT003", "D", "PT", "SLF001", "PLC0415"]
 "examples/**" = ["INP001"]
+# Qt names its overrides in camelCase, and its widgets have many public methods.
+"src/minirag/ui/**" = ["PLR0904", "N802", "PLR0915"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 5
@@ -107,7 +111,7 @@ unused-call-result = false
 
 [tool.coverage.run]
 source = ["minirag"]
-omit = ["*/mlx_backend.py"]  # needs Apple Silicon; see Chapter 2
+omit = ["*/mlx_backend.py"]  # needs MLX (Apple Silicon, or Linux with the CPU build); see Chapter 2
 
 [tool.coverage.report]
 fail_under = 90

@@ -47,30 +47,48 @@ uv run minirag search ./cast "who takes bribes?"
 uv run minirag eval ./cast    # retrieval metrics on the demo golden set
 ```
 
-On an Apple Silicon Mac, for real embeddings and a local model:
+With a language model and real embeddings (Apple Silicon or Linux; see below):
 
 ```text
-uv sync --extra mlx
-uv run mlx_lm.server --model mlx-community/Qwen3-4B-4bit      # in another terminal
+uv run mlx_lm.server --model mlx-community/gemma-4-26b-a4b-it-4bit   # in another terminal
 uv run minirag ask ./cast "Who keeps the lighthouse?" --embedder mlx
+uv run minirag app ./cast                                             # the desktop window
 ```
 
-Until `minidb-book` 0.2.0 is on PyPI, `pyproject.toml` points at a sibling checkout (`../mini-db-book`); delete the
-`[tool.uv.sources]` table afterwards.
+## The desktop app
 
-## Status: 0.1.0
+A PySide6 (Qt) window: search field in the toolbar (it searches, or asks while the Answer tab is showing), character list with matches highlighted,
+similar characters, cast map, consistency check, evaluation tab, saving with a disk-conflict check, portraits. It runs
+wherever Qt does. Its logic is in `minirag.appmodel` (no Qt), and the window is tested for real with Qt's offscreen
+platform; what is not tested is how it looks on each operating system (it was run on Linux only). Chapter 15 explains it:
+[§15.7](docs/minirag-book/15-the-desktop-app.md#157-what-was-verified).
+
+## Platforms
+
+One package. `pyproject.toml` picks the MLX variant for the machine with platform markers:
+
+| Machine | MLX |
+|---|---|
+| Apple Silicon | `mlx` with its Metal backend (installed automatically) |
+| Linux | the CPU build (`mlx-lm[cpu]`); for an NVIDIA GPU install `mlx[cuda12]` or `mlx[cuda13]` yourself (not tried here alongside the CPU build) |
+| Intel Mac, Windows | skipped: `--embedder auto` (the default) falls back to `hashing`, which only matches shared words; or use or any OpenAI-compatible server (`--llm-url`) |
+
+## Status: 0.5.8
 
 | | |
 |---|---|
-| Core library, CLI, tests (coverage ≥ 90%, MLX shell excluded) | done |
-| Book: 14 chapters, setup, complete code, answers, references | done |
+| Core library, CLI, desktop app, tests (coverage ≥ 90%) | done |
+| Book: 15 chapters, setup, complete code, answers, references | done |
+| Desktop app on macOS and Windows | not run by the author (Linux, offscreen, only) |
 | MLX paths (`MlxEmbedder`, `mlx_lm.server`, fine-tuning) | written to the packages' documentation, **not yet run**: check with [Appendix A](docs/minirag-book/appendix-a-setup.md) |
-| macOS app (PyObjC) | planned for 0.2.0 ([roadmap](docs/minirag-book/14-the-character-bible.md#146-what-is-not-here-yet-the-macos-app)) |
 | numpy backend | measured in the book (84x faster at 20,000 x 384), not in the core |
+
+Changes: 0.1.0 core and CLI; 0.2.0 a macOS app (PyObjC); 0.3.0 a split into two packages; 0.4.0 one package, with the
+app rewritten in PySide6; 0.4.1 reasoning models no longer answer "None"; 0.4.2 `--embedder auto` by default; 0.4.3 answers list every retrieved passage; 0.4.4 keyword search ignores stop words ("who", "has"), which had pushed the right answer down in hybrid search; 0.4.5 `--mode auto` (the default): meaning-only search for a small cast with a real embedder; 0.4.6 answers show each passage's match score; 0.4.7 thinking models are told not to think (`--llm-think` turns it back on); 0.4.8 the default embedder is Qwen3-Embedding-0.6B (a 650 MB download on first use), after MiniLM scored relevant and unrelated chunks too close together; 0.4.9 Check reports each contradiction once and no longer calls a character arc a contradiction; 0.5.0 a new look for the window (Fusion style, one style sheet); 0.5.1 no Search/Ask switch: the search field asks while the Answer tab is showing; 0.5.2 the character is drawn as Markdown, with an Edit button for the source; 0.5.3 the Evaluation tab is a table, best score of each row in bold; 0.5.4 the Similar characters menu aligns the scores; 0.5.5 the Answer tab is drawn as Markdown; 0.5.6 a model reply with text or more braces after the JSON no longer makes Check fail; 0.5.7 embeddings and index are kept in `.minirag` inside the cast (`--state` to move it, `--no-state` for memory only), so only changed files are re-embedded; 0.5.8 closing the window while the model is working no longer prints a traceback.
 
 ## Licenses
 
-* **Code: GPL-3.0-or-later** (see [LICENSE](LICENSE)). The optional MLX extras include `mlx-embeddings`, which is
+* **Code: GPL-3.0-or-later** (see [LICENSE](LICENSE)). The MLX dependencies include `mlx-embeddings`, which is
   GPL v3. The sibling `minidb-book` stays MIT.
 * **Book text** (`docs/minirag-book/`): CC BY 4.0 ([license](docs/minirag-book/LICENSE)). The code listings in the book
   are covered by the GPL.

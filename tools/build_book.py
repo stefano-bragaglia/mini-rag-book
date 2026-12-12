@@ -39,6 +39,7 @@ CHAPTERS = [
     ("12-tuning", "Chapter 12 — Tuning and Fine-Tuning"),
     ("13-the-vault", "Chapter 13 — The Vault"),
     ("14-the-character-bible", "Chapter 14 — The Character Bible"),
+    ("15-the-desktop-app", "Chapter 15 — The Desktop App"),
     ("appendix-a-setup", "Appendix A — Setup"),
     ("appendix-b-complete-code", "Appendix B — The Complete Code"),
     ("appendix-c-answers", "Appendix C — Answers"),
@@ -69,13 +70,12 @@ def listing(spec: str) -> str:
 def all_code() -> str:
     """Return every project file as a section, in reading order."""
     files = ["pyproject.toml", ".github/workflows/ci.yml"]
-    order = (
-        "vectors vector_type text embedders nearest hnsw store bm25 fusion metrics llm rag ragmetrics vault demo bible"
-    )
+    order = "vectors vector_type text embedders nearest hnsw store bm25 fusion metrics llm rag ragmetrics vault demo bible appmodel"
     order += " castmap consistency tuning finetune mlx_backend factory cli __main__ __init__"
     files += [f"src/minirag/{m}.py" for m in order.split()]
+    files += [f"src/minirag/ui/{m}.py" for m in "__init__ app dialogs mapview theme window worker".split()]
     files += [f"examples/{n}.py" for n in ("hnsw_benchmark", "numpy_vs_python", "compare_retrieval", "run_tests")]
-    files += [f"tests/{n}.py" for n in ("test_vectors", "test_search", "test_rag")]
+    files += [f"tests/{n}.py" for n in ("test_vectors", "test_search", "test_rag", "test_app", "test_ui")]
     parts = []
     for f in files:
         lang = "toml" if f.endswith(".toml") else "yaml" if f.endswith(".yml") else "python"

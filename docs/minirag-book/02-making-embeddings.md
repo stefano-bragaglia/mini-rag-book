@@ -36,9 +36,9 @@ Where do the vectors come from? This chapter surveys the main ways to turn text 
 Two embedders, behind one interface:
 
 * `HashingEmbedder`: pure Python, instant, deterministic. It makes the whole book runnable and testable anywhere, and it is the *lexical baseline* every real model must beat.
-* `MlxEmbedder`: a sentence-encoder model running on the Apple GPU through `mlx-embeddings`. It is the one you use on your MacBook for real work.
+* `MlxEmbedder`: a sentence-encoder model running on the Apple GPU through `mlx-embeddings`. It is the one to use for real work where MLX runs.
 
-The default model is `mlx-community/all-MiniLM-L6-v2-4bit`, the model used in the `mlx-embeddings` README: small, quantized to 4 bits, 384 dimensions. It is the safest first choice because it is the one the library documents. Two upgrades are worth trying once the pipeline works, using the measurement tools of [Chapter 5](05-measuring-retrieval.md): `BAAI/bge-small-en-v1.5` (a retrieval-tuned BERT, MIT-licensed on the Hub) and a Qwen3 embedding model such as `mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ`. Which of them is best *for your characters* is an empirical question; that is what the benchmark is for.
+The default model is `mlx-community/Qwen3-Embedding-0.6B-8bit` (about 650 MB, 1024 dimensions). It replaced `mlx-community/all-MiniLM-L6-v2-4bit`, the model in the `mlx-embeddings` README, after a test on the demo cast: for "who has financial issues?" MiniLM put the three relevant chunks of Captain Noor Farouk at 0.273, 0.161 and 0.118 among unrelated ones at 0.12 to 0.16, so no cutoff could separate them, while Qwen3 put all of them in the top four (0.454, 0.425, 0.406) and the unrelated ones lower. It is one cast and two questions: which model is best *for your characters* is an empirical question, and that is what the benchmark is for ([Chapter 5](05-measuring-retrieval.md)). Another worth trying is `BAAI/bge-small-en-v1.5`.
 
 > **Box — mlx-embeddings and mlx-embeddings-lora**
 >
@@ -60,7 +60,7 @@ The default model is `mlx-community/all-MiniLM-L6-v2-4bit`, the model used in th
 >
 > **`mlx-embeddings-lora`** trains such models further on your own pairs, with LoRA ([Hu 2021](references.md#hu2021)) or full fine-tuning, and contrastive losses (`infonce`, `mnr`, `triplet`, `nt_xent`, `gist`). Its data is plain JSON Lines with an `anchor` and a `positive` per line, and an optional `negative`. [Chapter 12](12-tuning.md) uses it. It is MIT-licensed and built on `mlx-embeddings`.
 >
-> Install both with `uv sync --extra mlx` ([Appendix A](appendix-a-setup.md)).
+> `uv sync` installs both on a machine where MLX is available, in the variant that fits it ([Appendix A](appendix-a-setup.md)).
 
 ## 2.3 The interface
 
@@ -234,8 +234,9 @@ Choosing between them is one line, handled by a small factory that the command l
 
 ```python
 # src/minirag/factory.py
-"""Choose an embedder from a short text such as ``hashing:512`` or ``mlx:mlx-community/all-MiniLM-L6-v2-4bit``."""
+"""Choose an embedder from a short text such as ``hashing:512`` or ``mlx:mlx-community/Qwen3-Embedding-0.6B-8bit``."""
 
+import warnings
 from typing import TYPE_CHECKING
 
 from minirag.embedders import HashingEmbedder
@@ -243,7 +244,7 @@ from minirag.embedders import HashingEmbedder
 if TYPE_CHECKING:
     from minirag.embedders import Embedder
 
-DEFAULT_MLX_MODEL = "mlx-community/all-MiniLM-L6-v2-4bit"
+DEFAULT_MLX_MODEL = "mlx-community/Qwen3-Embedding-0.6B-8bit"
 
 
 def make_embedder(spec: str) -> Embedder:
@@ -252,19 +253,45 @@ def make_embedder(spec: str) -> Embedder:
     >>> make_embedder("hashing:128").dim
     128
 
-    :param spec: ``hashing``, ``hashing:<dim>``, ``mlx`` (the default model) or ``mlx:<model id>``.
+    :param spec: ``hashing``, ``hashing:<dim>``, ``mlx`` (the default model), ``mlx:<model id>``, or ``auto``: MLX if it
+        works on this machine, otherwise the hashing embedder, with a warning.
     :return: the embedder.
     :raises ValueError: if the specification is not understood.
-    :raises ImportError: for ``mlx`` if ``mlx-embeddings`` is not installed.
+    :raises ImportError: for ``mlx`` if MLX is not installed on this platform.
     """
     kind, _, argument = spec.partition(":")
+    if kind == "auto":
+        return _auto_embedder()
     if kind == "hashing":
         return HashingEmbedder(int(argument) if argument else 256)
     if kind == "mlx":
-        from minirag.mlx_backend import MlxEmbedder  # noqa: PLC0415 - imported late: it needs Apple Silicon
+        return _mlx_embedder(argument or DEFAULT_MLX_MODEL)
+    raise ValueError(f"unknown embedder {spec!r}: use auto, hashing[:dim] or mlx[:model]")
 
-        return MlxEmbedder(argument or DEFAULT_MLX_MODEL)
-    raise ValueError(f"unknown embedder {spec!r}: use hashing[:dim] or mlx[:model]")
+
+def _mlx_embedder(model: str) -> Embedder:
+    from minirag.mlx_backend import MlxEmbedder  # noqa: PLC0415 - imported late: MLX is not available everywhere
+
+    try:
+        return MlxEmbedder(model)
+    except ModuleNotFoundError as error:
+        if (error.name or "").partition(".")[0].startswith("mlx"):
+            raise ImportError(
+                f"MLX is not installed here (`{error.name}`): it needs Apple Silicon, or Linux with the CPU or CUDA build"
+            ) from error
+        raise
+
+
+def _auto_embedder() -> Embedder:
+    try:
+        return _mlx_embedder(DEFAULT_MLX_MODEL)
+    except Exception as error:  # noqa: BLE001 - any failure (no MLX, no network for the first download) means: fall back
+        warnings.warn(
+            f"the MLX embedder is not available ({error}); using the hashing embedder, which only matches words "
+            "the question and the text share",
+            stacklevel=3,
+        )
+        return HashingEmbedder()
 ```
 
 ```pycon

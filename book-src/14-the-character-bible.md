@@ -1,6 +1,6 @@
 # Chapter 14 — The Character Bible
 
-Everything meets here. `CharacterBible` takes a folder of character files and an embedder, keeps a minidb index over them, and offers the operations of the earlier chapters as methods: `search`, `similar`, `duplicates`, `cast_map`, `ask`. A small command line, `minirag`, exposes them. Last, a roadmap for the macOS app this was designed to sit under.
+Everything meets here. `CharacterBible` takes a folder of character files and an embedder, keeps a minidb index over them, and offers the operations of the earlier chapters as methods: `search`, `similar`, `duplicates`, `cast_map`, `ask`. A small command line, `minirag`, exposes them. Last, a pointer to the desktop app of [Chapter 15](15-the-desktop-app.md).
 
 ## 14.1 The schema
 
@@ -55,7 +55,7 @@ All three changes were picked up: `ada-vale.md` was re-indexed, `ines-calloway.m
 
 ## 14.3 Persistence
 
-`state_dir` makes the index survive restarts. It uses minidb's storage (a snapshot plus a write-ahead log) in a sub-folder named after the embedder, so that vectors from different models can never be mixed. Because the *folder* is the truth, losing the state folder only costs a re-sync.
+`state_dir` makes the index survive restarts. It uses minidb's storage (a snapshot plus a write-ahead log) in a sub-folder named after the embedder, so that vectors from different models can never be mixed. Because the *folder* is the truth, losing the state folder only costs a re-sync. The command line and the app keep it in `.minirag` inside the cast folder by default (`--state` moves it, `--no-state` keeps nothing), so only the files that changed are embedded again on the next start. A folder whose name starts with a dot is never read as characters.
 
 ```pycon
 >>> again = CharacterBible(folder, HashingEmbedder(), state_dir=state)
@@ -96,19 +96,17 @@ $ uv run minirag finetune ./cast       # data and command for Chapter 12
 
 ## 14.5 Consistency checks
 
-The author's third problem was contradictions: "Ada lives alone" in one file, "Marek visits Ada on Sundays" in another. The module `consistency.py` does two passes with the local model: *within* a character (ask the model to list statements that contradict each other), and *between* characters that look related (pairs chosen by embedding similarity, so that the number of model calls grows with the cast, not with the cast squared). The demo cast has two contradictions planted on purpose. The model's verdicts are suggestions for the author, not facts: the module returns `Issue` objects with the two passages quoted, and a person decides.
+The author's third problem was contradictions: "Ada lives alone" in one file, "Marek visits Ada on Sundays" in another. The module `consistency.py` does two passes with the local model: *within* a character (ask the model to list statements that contradict each other), and *between* characters that look related (pairs chosen by name mentions, so that the number of model calls grows with the cast, not with the cast squared). The demo cast has two contradictions planted on purpose. The model's verdicts are suggestions for the author, not facts: the module returns `Issue` objects with the two passages quoted, and a person decides. Two filters keep the list honest: an issue found in a *pair* must quote both characters (one that quotes only one is a self-contradiction, which the first pass reports), and issues that quote the same words are reported once. The prompt also says that an arc or a goal describes change, so "she learns to leave the island" is not a contradiction with "she never leaves the island".
 
 {{code:src/minirag/consistency.py::related_pairs}}
 
-## 14.6 What is not here yet: the macOS app
+## 14.6 What is not here
 
-The design, agreed at the start, is a native macOS app on PyObjC: a unified title bar with a search field at the top right; matches highlighted in the character list and in the selected character; a *similar characters* button; a cast-map button opening a modal; a Search | Ask switch; a consistency-check modal; an evaluation tab. **None of it is in 0.1.0.** It was deferred on purpose: Cocoa cannot run where this book was written, and a user interface built blind is worse than none. What *is* here is everything the app will call, with no Cocoa import anywhere, tested and measured. The 0.2.0 plan:
+The desktop app is [Chapter 15](15-the-desktop-app.md). Left out, on purpose:
 
-1. A `ui/` package that holds only PyObjC code, kept out of coverage.
-2. The file-conflict rule of §13.3 (compare the hash read with the hash on disk before saving).
-3. Following renames by `id`.
-4. A numpy backend behind `vectors.py` if the measurements of §6.4 justify the extra size.
-5. Image embeddings.
+1. Following renames by `id` (0.3.0 re-indexes a renamed file as a new one).
+2. A numpy backend behind `vectors.py`, although §6.4 measures what it would buy.
+3. Image embeddings: portraits are stored and shown, not searched.
 
 ## Questions and exercises
 

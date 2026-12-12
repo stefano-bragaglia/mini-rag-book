@@ -7,11 +7,11 @@ Retrieval finds passages. To turn them into an *answer* we need a language model
 `mlx-lm` is Apple's package for running and fine-tuning language models with MLX. It downloads a quantized model from the Hugging Face Hub the first time and runs it on the GPU. It can serve the model over HTTP in the *OpenAI chat-completions format*, which many tools speak:
 
 ```text
-$ uv sync --extra mlx
+$ uv sync
 $ uv run mlx_lm.server --model mlx-community/Qwen3-4B-4bit
 ```
 
-The server listens on `127.0.0.1:8000` by default. A 4B-parameter model, 4-bit quantized, takes a few GB of memory and answers in seconds on an M4 with 32 GB; `mlx-community/Qwen3-0.6B-4bit` is a smaller choice for trying things out. Check each model's page on the Hub for its licence and its chat format.
+The server listens on `127.0.0.1:8080` by default. A 4B-parameter model, 4-bit quantized, takes a few GB of memory and answers in seconds on an M4 with 32 GB; `mlx-community/Qwen3-0.6B-4bit` is a smaller choice for trying things out. Check each model's page on the Hub for its licence and its chat format.
 
 > **Box — why a server, not a library call?** Running the model in its own process keeps the application small, keeps the model loaded between questions, and lets you swap the model by restarting a command. The application only needs an HTTP client, which the standard library provides.
 
@@ -40,6 +40,10 @@ Errors are turned into one exception, `LlmError`, with a message for the human. 
 ...     print("LlmError:", str(error)[:48])
 >>> ScriptedChat(["hello"]).complete([{"role": "user", "content": "hi"}])
 ```
+
+### Models that think
+
+Some models (Gemma 4 is one) *think* before they answer: they write their reasoning first, and the server reports it in a separate `reasoning` field. The reasoning counts against `max_tokens`. A request that allows 512 tokens can be used up entirely by the thinking, and then the server sends `content: null`, an answer with no text. An earlier version of this client turned that into the string `"None"`, which is the worst way to fail: it looks like an answer. Now the client does three things. It tells the model not to think (`chat_template_kwargs={"enable_thinking": false}`, which `mlx_lm.server` passes to the chat template; `--llm-think` turns thinking back on). It adds a `thinking_tokens` allowance (4096 by default, `--llm-thinking-tokens` on the command line) to every limit, and when a reply still has no text it raises an `LlmError` that says so, with the server's `finish_reason`.
 
 ## 9.3 Prompting for a small model
 

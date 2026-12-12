@@ -34,9 +34,9 @@ Where do the vectors come from? This chapter surveys the main ways to turn text 
 Two embedders, behind one interface:
 
 * `HashingEmbedder`: pure Python, instant, deterministic. It makes the whole book runnable and testable anywhere, and it is the *lexical baseline* every real model must beat.
-* `MlxEmbedder`: a sentence-encoder model running on the Apple GPU through `mlx-embeddings`. It is the one you use on your MacBook for real work.
+* `MlxEmbedder`: a sentence-encoder model running on the Apple GPU through `mlx-embeddings`. It is the one to use for real work where MLX runs.
 
-The default model is `mlx-community/all-MiniLM-L6-v2-4bit`, the model used in the `mlx-embeddings` README: small, quantized to 4 bits, 384 dimensions. It is the safest first choice because it is the one the library documents. Two upgrades are worth trying once the pipeline works, using the measurement tools of [Chapter 5](05-measuring-retrieval.md): `BAAI/bge-small-en-v1.5` (a retrieval-tuned BERT, MIT-licensed on the Hub) and a Qwen3 embedding model such as `mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ`. Which of them is best *for your characters* is an empirical question; that is what the benchmark is for.
+The default model is `mlx-community/Qwen3-Embedding-0.6B-8bit` (about 650 MB, 1024 dimensions). It replaced `mlx-community/all-MiniLM-L6-v2-4bit`, the model in the `mlx-embeddings` README, after a test on the demo cast: for "who has financial issues?" MiniLM put the three relevant chunks of Captain Noor Farouk at 0.273, 0.161 and 0.118 among unrelated ones at 0.12 to 0.16, so no cutoff could separate them, while Qwen3 put all of them in the top four (0.454, 0.425, 0.406) and the unrelated ones lower. It is one cast and two questions: which model is best *for your characters* is an empirical question, and that is what the benchmark is for ([Chapter 5](05-measuring-retrieval.md)). Another worth trying is `BAAI/bge-small-en-v1.5`.
 
 > **Box — mlx-embeddings and mlx-embeddings-lora**
 >
@@ -58,7 +58,7 @@ The default model is `mlx-community/all-MiniLM-L6-v2-4bit`, the model used in th
 >
 > **`mlx-embeddings-lora`** trains such models further on your own pairs, with LoRA ([Hu 2021](references.md#hu2021)) or full fine-tuning, and contrastive losses (`infonce`, `mnr`, `triplet`, `nt_xent`, `gist`). Its data is plain JSON Lines with an `anchor` and a `positive` per line, and an optional `negative`. [Chapter 12](12-tuning.md) uses it. It is MIT-licensed and built on `mlx-embeddings`.
 >
-> Install both with `uv sync --extra mlx` ([Appendix A](appendix-a-setup.md)).
+> `uv sync` installs both on a machine where MLX is available, in the variant that fits it ([Appendix A](appendix-a-setup.md)).
 
 ## 2.3 The interface
 

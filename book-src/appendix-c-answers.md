@@ -624,3 +624,63 @@ print(f"after one edit: {time.perf_counter() - start:.2f} s")
 The first sync is dominated by embedding and indexing every chunk. The second only reads and hashes, and the third re-indexes one file. Use `index_kind="flat"` for a quick run: HNSW inserts are what makes a large first sync slow (§6.3).
 
 **6.** Before saving, hash the file on disk and compare it with the hash recorded when it was read. If they match, write (to a temporary file, then rename, so a crash never leaves half a file). If they differ, the file changed behind the app's back: show both versions, and because sections are separate, offer to keep *mine*, take *theirs*, or merge section by section. Never overwrite silently, and always write back the front-matter keys the app does not know.
+
+## Chapter 15
+
+<a id="chapter-15"></a>
+
+**1.** Qt's text documents count UTF-16 code units; Python counts code points. They agree on any text in the basic plane and disagree after an emoji, which is one Python character and two units:
+
+```pycon
+>>> text = "🙂 Ada"
+>>> len(text), len(text.encode("utf-16-le")) // 2
+(5, 6)
+```
+
+A range computed with Python indexes would highlight one character too early for everything after the emoji.
+
+**2.** Qt widgets may only be touched from the GUI thread. A direct call would run `done` on the worker thread, which would update the text areas from the wrong thread: at best a garbled display, at worst a crash. A queued signal is delivered by the GUI thread's event loop, so `done` runs where widgets may be used.
+
+**3.** A program that rewrites the file without changing the text (a formatter, a sync tool, a cloud client touching the file) changes the digest. The user sees the conflict dialog although nothing of theirs is at risk; choosing *Keep my version* is safe. Comparing the *text* instead of the digest would hide such cases, at the cost of reading the file again on every save.
+
+**4.**
+
+```python
+# src/minirag/appmodel.py (add to AppModel, public methods, alphabetical)
+def delete(self, path: str) -> None:
+    """Remove a character's file and its index entry.
+
+    :param path: the character's file, as listed by :meth:`listing`.
+    """
+    (self.bible.folder / path).unlink()
+    self.sync()
+```
+
+```python
+# tests/test_app.py (add to ModelTests)
+def test_delete_removes_file_and_entry(self) -> None:
+    model = make_model()
+    path = model.listing()[0][0]
+    model.delete(path)
+    self.assertNotIn(path, [p for p, _ in model.listing()])
+    self.assertFalse((model.bible.folder / path).exists())
+```
+
+The test uses `make_model` from the same file; the sync after the unlink is what removes the index rows (Chapter 13).
+
+**5.** Group colours become a lookup from a role. The pure part:
+
+```python
+def role_index(roles: list[str]) -> list[int]:
+    """Number each distinct role in order of appearance.
+
+    >>> role_index(["hero", "foe", "hero"])
+    [0, 1, 0]
+    """
+    seen: dict[str, int] = {}
+    return [seen.setdefault(role, len(seen)) for role in roles]
+```
+
+`MapView` would use `role_index` instead of `point.group`; the map points would need to carry the role, which means adding a field to `MapPoint`.
+
+**6.** Run the check on a worker thread (as now) but give it a `threading.Event`; the model's loop over characters and pairs checks `event.is_set()` between calls and stops early, returning what it has so far. The Close button sets the event. The model needs a `cancel` parameter (or a small token object) on `check`, and `consistency.check_all` needs to accept it, because a single LLM call cannot be interrupted once started: cancellation takes effect between calls.

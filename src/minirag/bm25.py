@@ -11,6 +11,74 @@ if TYPE_CHECKING:
     from collections.abc import Hashable
 
 
+_STOP_WORDS = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "he",
+        "her",
+        "his",
+        "i",
+        "in",
+        "is",
+        "it",
+        "its",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "she",
+        "that",
+        "the",
+        "their",
+        "them",
+        "they",
+        "this",
+        "to",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "why",
+        "will",
+        "with",
+        "you",
+        "your",
+    ]
+)
+
+
+def _terms(text: str) -> list[str]:
+    """Return the words of ``text`` that can tell documents apart (no "who", "has", "the"...).
+
+    >>> _terms("Who has the debts?")
+    ['debts']
+
+    :param text: a document or a query.
+    :return: its lower-case words without the stop words; all of them if every word is a stop word.
+    """
+    words = tokenize(text)
+    return [w for w in words if w not in _STOP_WORDS] or words
+
+
 class Bm25Index[K: Hashable]:
     """Index documents and rank them against a query with BM25.
 
@@ -45,7 +113,7 @@ class Bm25Index[K: Hashable]:
         :param text: its text.
         """
         self.remove(key)
-        counts = Counter(tokenize(text))
+        counts = Counter(_terms(text))
         self._docs[key] = counts
         self._total_length += counts.total()
         for word in counts:
@@ -73,7 +141,7 @@ class Bm25Index[K: Hashable]:
         :return: ``(key, score)`` pairs, best first; documents sharing no word with the query are left out.
         """
         scores: dict[K, float] = {}
-        for word in set(tokenize(query)):
+        for word in dict.fromkeys(_terms(query)):
             for key in self._postings.get(word, ()):
                 scores[key] = scores.get(key, 0.0) + self._score(word, key)
         return heapq.nlargest(k, scores.items(), key=lambda item: item[1])

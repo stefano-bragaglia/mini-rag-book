@@ -2,14 +2,14 @@
 
 # Appendix B — The Complete Code
 
-Every file of the project at version 0.1.0, as it is in the repository, in reading order. Unlike the earlier chapters, which show only the code each chapter discusses, this appendix is the *whole* of it. The listings are assembled by the build script from the real files, so they cannot drift from what runs.
+Every file of the project at version 0.5.8, as it is in the repository, in reading order. Unlike the earlier chapters, which show only the code each chapter discusses, this appendix is the *whole* of it. The listings are assembled by the build script from the real files, so they cannot drift from what runs.
 
 ## `pyproject.toml`
 
 ```toml
 [project]
 name = "minirag-book"
-version = "0.1.0"
+version = "0.5.8"
 description = "Embeddings, vector search and RAG on top of a small relational database, built one chapter at a time in an accompanying book"
 readme = "README.md"
 authors = [
@@ -18,7 +18,17 @@ authors = [
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.14"
-dependencies = ["minidb-book>=0.2.0"]
+# One package for every platform. MLX is installed in the variant that fits the machine: on Apple Silicon `mlx` brings
+# its own Metal backend; on Linux the CPU build is requested (use `pip install "mlx[cuda12]"` instead for an NVIDIA GPU).
+# Elsewhere (Intel Macs, Windows) MLX is skipped and the hashing embedder or an OpenAI-compatible server is used.
+dependencies = [
+    "minidb-book>=0.2.0",
+    "PySide6-Essentials>=6.10",
+    "mlx-embeddings; (sys_platform == 'darwin' and platform_machine == 'arm64') or sys_platform == 'linux'",
+    "mlx-embeddings-lora; (sys_platform == 'darwin' and platform_machine == 'arm64') or sys_platform == 'linux'",
+    "mlx-lm; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-lm[cpu]; sys_platform == 'linux'",
+]
 keywords = ["embeddings", "rag", "vector-search", "hnsw", "mlx", "database", "education", "learning"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -32,14 +42,6 @@ classifiers = [
     "Topic :: Education",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
-]
-
-[project.optional-dependencies]
-# Apple Silicon only: real embedding models, a local LLM, and embedding fine-tuning.
-mlx = [
-    "mlx-embeddings; sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "mlx-embeddings-lora; sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "mlx-lm; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
 [project.scripts]
@@ -60,11 +62,6 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "minirag"  # the distribution is "minirag-book"; the import name stays "minirag"
-
-# Until minidb-book 0.2.0 is on PyPI, use the sibling checkout (../mini-db-book).
-# Delete this table once it is published.
-[tool.uv.sources]
-minidb-book = { path = "../mini-db-book", editable = true }
 
 # ---------------------------------------------------------------------------
 # Ruff — linter + formatter
@@ -98,8 +95,10 @@ force-single-line = true
 convention = "pep257"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["D", "PT", "SLF001", "PLC0415"]
+"tests/**" = ["TC001", "TC002", "TC003", "ANN401", "ARG002", "ARG005", "FBT003", "D", "PT", "SLF001", "PLC0415"]
 "examples/**" = ["INP001"]
+# Qt names its overrides in camelCase, and its widgets have many public methods.
+"src/minirag/ui/**" = ["PLR0904", "N802", "PLR0915"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 5
@@ -121,7 +120,7 @@ unused-call-result = false
 
 [tool.coverage.run]
 source = ["minirag"]
-omit = ["*/mlx_backend.py"]  # needs Apple Silicon; see Chapter 2
+omit = ["*/mlx_backend.py"]  # needs MLX (Apple Silicon, or Linux with the CPU build); see Chapter 2
 
 [tool.coverage.report]
 fail_under = 90
@@ -147,9 +146,8 @@ jobs:
 
       - run: uv python install 3.14
 
-      # Remove this step, and [tool.uv.sources] in pyproject.toml, once minidb-book 0.2.0 is on PyPI.
-      - name: Fetch the sibling minidb project
-        run: git clone --depth 1 https://github.com/stefano-bragaglia/mini-db-book ../mini-db-book
+      # Qt needs a few system libraries even when it draws offscreen.
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
 
       - run: uv sync
 
@@ -160,6 +158,8 @@ jobs:
       - run: uv run pyrefly check
 
       - run: uv run coverage run -m examples.run_tests
+        env:
+          QT_QPA_PLATFORM: offscreen
 
       - run: uv run coverage report
 
@@ -1069,6 +1069,74 @@ if TYPE_CHECKING:
     from collections.abc import Hashable
 
 
+_STOP_WORDS = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "he",
+        "her",
+        "his",
+        "i",
+        "in",
+        "is",
+        "it",
+        "its",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "she",
+        "that",
+        "the",
+        "their",
+        "them",
+        "they",
+        "this",
+        "to",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "why",
+        "will",
+        "with",
+        "you",
+        "your",
+    ]
+)
+
+
+def _terms(text: str) -> list[str]:
+    """Return the words of ``text`` that can tell documents apart (no "who", "has", "the"...).
+
+    >>> _terms("Who has the debts?")
+    ['debts']
+
+    :param text: a document or a query.
+    :return: its lower-case words without the stop words; all of them if every word is a stop word.
+    """
+    words = tokenize(text)
+    return [w for w in words if w not in _STOP_WORDS] or words
+
+
 class Bm25Index[K: Hashable]:
     """Index documents and rank them against a query with BM25.
 
@@ -1103,7 +1171,7 @@ class Bm25Index[K: Hashable]:
         :param text: its text.
         """
         self.remove(key)
-        counts = Counter(tokenize(text))
+        counts = Counter(_terms(text))
         self._docs[key] = counts
         self._total_length += counts.total()
         for word in counts:
@@ -1131,7 +1199,7 @@ class Bm25Index[K: Hashable]:
         :return: ``(key, score)`` pairs, best first; documents sharing no word with the query are left out.
         """
         scores: dict[K, float] = {}
-        for word in set(tokenize(query)):
+        for word in dict.fromkeys(_terms(query)):
             for key in self._postings.get(word, ()):
                 scores[key] = scores.get(key, 0.0) + self._score(word, key)
         return heapq.nlargest(k, scores.items(), key=lambda item: item[1])
@@ -1463,22 +1531,29 @@ class OpenAiChat:
     """Call ``POST {base_url}/chat/completions``, using only the standard library.
 
     Start a local model with, for example, ``mlx_lm.server --model mlx-community/Qwen3-4B-4bit``
-    (it listens on port 8000 by default), then use the defaults.
+    (it listens on port 8080 by default), then use the defaults.
 
-    :param base_url: the API root; ``http://127.0.0.1:8000/v1`` by default.
-    :param model: the model name to send; local servers use whatever model they loaded.
+    :param base_url: the API root; ``http://127.0.0.1:8080/v1`` by default.
+    :param model: the model name to send; ``default_model`` makes mlx_lm.server use the model it was started with.
     :param api_key: a bearer token, if the server wants one; ``None`` by default.
     :param timeout: seconds to wait for a reply; 300 by default, because local models can be slow.
+    :param thinking_tokens: tokens added to every request's limit, for models that *think* before they answer: the
+        reasoning counts against the limit, and a model that runs out while thinking sends no answer at all.
+    :param think: whether to let a model that can think do so. ``False`` (the default) sends
+        ``chat_template_kwargs={"enable_thinking": false}``, which ``mlx_lm.server`` hands to the model's chat
+        template; a template without that switch ignores it.
     :raises ValueError: if ``base_url`` is not an http or https URL.
     """
 
     def __init__(
         self,
-        base_url: str = "http://127.0.0.1:8000/v1",
-        model: str = "default",
+        base_url: str = "http://127.0.0.1:8080/v1",
+        model: str = "default_model",
         *,
         api_key: str | None = None,
         timeout: float = 300.0,
+        thinking_tokens: int = 4096,
+        think: bool = False,
     ) -> None:
         if urllib.parse.urlparse(base_url).scheme not in {"http", "https"}:
             raise ValueError("base_url must be an http or https URL")
@@ -1486,6 +1561,8 @@ class OpenAiChat:
         self.model = model
         self.api_key = api_key
         self.timeout = timeout
+        self.thinking_tokens = thinking_tokens
+        self.think = think
 
     def complete(self, messages: Sequence[Message], *, temperature: float = 0.0, max_tokens: int = 512) -> str:
         """Return the model's reply; see :class:`ChatModel`.
@@ -1496,7 +1573,13 @@ class OpenAiChat:
         :return: the reply text.
         :raises LlmError: if the server is unreachable, answers with an error, or answers in an unexpected shape.
         """
-        body = {"model": self.model, "messages": list(messages), "temperature": temperature, "max_tokens": max_tokens}
+        body: dict[str, object] = {
+            "model": self.model,
+            "messages": list(messages),
+            "temperature": temperature,
+            "max_tokens": max_tokens + self.thinking_tokens,
+            "chat_template_kwargs": {"enable_thinking": self.think},
+        }
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -1506,11 +1589,18 @@ class OpenAiChat:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310
                 data = json.load(response)
-            return str(data["choices"][0]["message"]["content"])
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise LlmError(f"cannot reach {self.base_url}: {error}") from error
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise LlmError(f"unexpected reply from {self.base_url}: {error}") from error
+        if not content:
+            raise LlmError(
+                f"the model sent no answer (finish_reason={choice.get('finish_reason')}): it probably spent its "
+                f"{body['max_tokens']} tokens thinking; raise --llm-thinking-tokens, or use a model that does not think"
+            )
+        return str(content)
 
 
 class ScriptedChat:
@@ -1582,11 +1672,13 @@ class Passage:
     :param id: a stable identifier.
     :param title: a short label shown in citations.
     :param text: the passage itself.
+    :param score: how well the retriever matched it to the question; ``None`` if unknown.
     """
 
     id: str
     title: str
     text: str
+    score: float | None = None
 
 
 class Retriever(Protocol):
@@ -1691,20 +1783,28 @@ class RagPipeline:
 def extract_json(text: str) -> object:
     r"""Pull the first JSON object out of a model's reply, which may wrap it in prose or code fences.
 
+    The object may be followed by more text, even by more braces, and the first ``{`` may not start the object
+    (a note such as ``{see below}`` can come first).
+
     >>> extract_json('Sure! ```json\\n{"ok": true}\\n``` Done.')
     {'ok': True}
+    >>> extract_json('{"a": 1}\\n\\nNote: {"a": 1} is the only issue.')
+    {'a': 1}
 
     :param text: the reply.
     :return: the decoded value.
     :raises LlmError: if no valid JSON object is found.
     """
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
-        raise LlmError("no JSON object in the reply")
-    try:
-        return json.loads(text[start : end + 1])
-    except ValueError as error:
-        raise LlmError(f"invalid JSON in the reply: {error}") from error
+    decoder = json.JSONDecoder()
+    error: ValueError | None = None
+    for start in (i for i, char in enumerate(text) if char == "{"):
+        try:
+            return decoder.raw_decode(text, start)[0]
+        except ValueError as problem:
+            error = error or problem
+    if error is None:
+        raise LlmError(f"no JSON object in the reply, which began: {text[:120]!r}")
+    raise LlmError(f"invalid JSON in the reply: {error}; it began: {text[:120]!r}") from error
 ```
 
 ## `src/minirag/ragmetrics.py`
@@ -2244,7 +2344,9 @@ if TYPE_CHECKING:
     from minirag.rag import Answer
     from minirag.vectors import Vector
 
-type Mode = Literal["semantic", "keyword", "hybrid"]
+type Mode = Literal["auto", "semantic", "keyword", "hybrid"]
+SMALL_CAST_CHUNKS = 100
+"""Below this many chunks, ``auto`` search uses meaning alone: keyword matches on so little text are mostly noise."""
 MAX_PORTRAIT_BYTES = 5_000_000
 
 
@@ -2416,7 +2518,7 @@ class CharacterBible:
             if score >= threshold
         ]
 
-    def paths(self, query: str, k: int = 5, mode: Mode = "hybrid") -> list[str]:
+    def paths(self, query: str, k: int = 5, mode: Mode = "auto") -> list[str]:
         """Return the files of the ``k`` best-matching characters, best first.
 
         This is the function that benchmarks measure.
@@ -2429,14 +2531,19 @@ class CharacterBible:
         ordered = dict.fromkeys(hit.path for hit in self.search(query, k * 4, mode))
         return list(ordered)[:k]
 
-    def search(self, query: str, k: int = 5, mode: Mode = "hybrid") -> list[SearchHit]:
+    def search(self, query: str, k: int = 5, mode: Mode = "auto") -> list[SearchHit]:
         """Return the ``k`` best-matching chunks.
 
         :param query: what to look for.
         :param k: how many chunks to return.
-        :param mode: ``"semantic"`` (by meaning), ``"keyword"`` (BM25) or ``"hybrid"`` (both, fused).
+        :param mode: ``"semantic"`` (by meaning), ``"keyword"`` (BM25), ``"hybrid"`` (both, fused) or ``"auto"``:
+            semantic for a small cast (fewer than ``SMALL_CAST_CHUNKS`` chunks) with a real embedder, hybrid otherwise
+            (a large cast, or the word-based hashing embedder, which needs the keyword half).
         :return: the hits, best first.
         """
+        if mode == "auto":
+            small = len(self.lexical) < SMALL_CAST_CHUNKS
+            mode = "semantic" if small and not self.embedder.name.startswith("hashing") else "hybrid"
         pool = max(k * 4, 20)
         semantic = self._semantic(query, pool) if mode != "keyword" else []
         keyword = self.lexical.search(query, pool) if mode != "semantic" else []
@@ -2587,7 +2694,426 @@ class _ChunkRetriever:
         :param k: how many passages.
         :return: the passages.
         """
-        return [Passage(str(h.chunk_id), f"{h.name} · {h.section}", h.text) for h in self.bible.search(query, k)]
+        return [
+            Passage(str(h.chunk_id), f"{h.name} · {h.section}", h.text, h.score) for h in self.bible.search(query, k)
+        ]
+```
+
+## `src/minirag/appmodel.py`
+
+```python
+"""Hold the application's state and actions, with no GUI toolkit in it: the window only shows what this module returns."""
+
+import re
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from minirag import consistency
+from minirag.metrics import Benchmark
+from minirag.metrics import Report
+from minirag.metrics import evaluate
+from minirag.vault import content_hash
+from minirag.vault import new_character
+from minirag.vault import render
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from collections.abc import Sequence
+
+    from minirag.bible import CharacterBible
+    from minirag.bible import MapPoint
+    from minirag.bible import SearchHit
+    from minirag.bible import Similar
+    from minirag.bible import SyncReport
+    from minirag.rag import Answer
+    from minirag.rag import Passage
+
+MODES = ("keyword", "semantic", "hybrid")
+"""The retrieval modes the evaluation tab compares."""
+NO_BENCHMARK = "There is no benchmark.jsonl in this vault. Run `minirag demo` for an example, or see Chapter 5."
+
+
+class ConflictError(Exception):
+    """Say that a file changed on disk after the app read it, so saving would overwrite someone's work."""
+
+
+@dataclass(frozen=True)
+class CharacterView:
+    """Hold what the window shows for one character.
+
+    :param path: the character's file, relative to the vault.
+    :param name: the character's name.
+    :param text: the file's text, which is what the user edits.
+    :param highlights: ``(start, length)`` ranges of ``text``, in UTF-16 units, as Qt counts them, that matched a search.
+    :param digest: the hash of the file when it was read; saving compares it with the file on disk.
+    :param portrait: the character's image bytes, if the file has one.
+    """
+
+    path: str
+    name: str
+    text: str
+    highlights: tuple[tuple[int, int], ...]
+    digest: str
+    portrait: bytes | None
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    """Hold the outcome of one search.
+
+    :param query: what was asked.
+    :param hits: the matching chunks, best first.
+    :param paths: the matching characters, best first, each once.
+    """
+
+    query: str
+    hits: tuple[SearchHit, ...]
+    paths: tuple[str, ...]
+
+
+def highlight_ranges(text: str, snippets: Iterable[str]) -> tuple[tuple[int, int], ...]:
+    r"""Find where each snippet occurs in a text, ignoring differences in white space.
+
+    Chunks are made of whole sentences joined by single spaces, while the file may break lines anywhere; the
+    ranges are ``(start, length)`` in UTF-16 units, because that is how Qt counts characters.
+
+    >>> highlight_ranges("Ada keeps\nthe light. She waits.", ["Ada keeps the light."])
+    ((0, 20),)
+    >>> highlight_ranges("😀 Ada", ["Ada"])
+    ((3, 3),)
+
+    :param text: the text to search.
+    :param snippets: the texts to look for.
+    :return: the ranges, in order, without duplicates.
+    """
+    found: set[tuple[int, int]] = set()
+    for snippet in snippets:
+        words = snippet.split()
+        if words:
+            pattern = re.compile(r"\s+".join(re.escape(word) for word in words))
+            found.update(_span(text, match) for match in pattern.finditer(text))
+    return tuple(sorted(found))
+
+
+def body_markdown(text: str) -> str:
+    r"""Return a character file without its front matter, ready to be drawn as Markdown.
+
+    >>> body_markdown("---\nname: Ada\n---\n\n## Goal\nKeep the light.\n")
+    '## Goal\nKeep the light.\n'
+    >>> body_markdown("## Goal\nNo front matter.")
+    '## Goal\nNo front matter.'
+
+    :param text: the file's text.
+    :return: the text after the leading ``---`` block, if there is one, without the blank lines that follow it.
+    """
+    match = re.match(r"---\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", text, re.DOTALL)
+    return text[match.end() :].lstrip("\r\n") if match else text
+
+
+def highlighted_lines(text: str, ranges: Iterable[tuple[int, int]]) -> list[str]:
+    r"""Return the text of highlight ranges, line by line, to look for in a rendered view.
+
+    >>> highlighted_lines("Ada keeps\nthe light. 😀 She waits.", [(0, 20), (21, 6)])
+    ['Ada keeps', 'the light.', '😀 She']
+    >>> highlighted_lines("abc", [])
+    []
+
+    :param text: the file's text.
+    :param ranges: ``(start, length)`` in UTF-16 units, as :func:`highlight_ranges` gives them.
+    :return: the non-empty lines of every range, white space trimmed.
+    """
+    units = text.encode("utf-16-le")
+    lines: list[str] = []
+    for start, length in ranges:
+        piece = units[2 * start : 2 * (start + length)].decode("utf-16-le", errors="ignore")
+        lines += [line.strip() for line in piece.splitlines() if line.strip()]
+    return lines
+
+
+def _span(text: str, match: re.Match[str]) -> tuple[int, int]:
+    return _units(text[: match.start()]), _units(match.group())
+
+
+def _units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def scale_points(
+    points: Sequence[tuple[float, float]], width: float, height: float, margin: float = 48.0
+) -> list[tuple[float, float]]:
+    """Fit map points into a drawing area, keeping the margin free and the proportions of the two axes independent.
+
+    >>> scale_points([(0.0, 0.0), (1.0, 2.0)], 100, 100, margin=10)
+    [(10.0, 10.0), (90.0, 90.0)]
+    >>> scale_points([(5.0, 5.0)], 100, 50, margin=10)
+    [(50.0, 25.0)]
+
+    :param points: the map points; any scale.
+    :param width: the drawing area's width.
+    :param height: the drawing area's height.
+    :param margin: the space to leave free on every side.
+    :return: one ``(x, y)`` per point, inside the area; a lone coordinate, or points that agree on one axis, sit at the middle.
+    """
+    return [
+        (_fit(x, [p[0] for p in points], width, margin), _fit(y, [p[1] for p in points], height, margin))
+        for x, y in points
+    ]
+
+
+def _fit(value: float, values: Sequence[float], size: float, margin: float) -> float:
+    low, high = min(values), max(values)
+    if high == low:
+        return size / 2
+    return margin + (value - low) / (high - low) * (size - 2 * margin)
+
+
+def describe_issues(issues: Sequence[consistency.Issue], names: dict[str, str]) -> str:
+    """Write the consistency check's findings as plain text for a window.
+
+    :param issues: the issues found.
+    :param names: the character names by file path.
+    :return: the text; a sentence saying so if there are none.
+    """
+    if not issues:
+        return "No contradictions found."
+    blocks = []
+    for number, issue in enumerate(issues, start=1):
+        who = " and ".join(names.get(path, path) for path in issue.characters)
+        quotes = "".join(f'\n   "{quote}"' for quote in issue.quotes)
+        blocks.append(f"{number}. {who}: {issue.description}{quotes}")
+    return "\n\n".join(blocks)
+
+
+def _label(passage: Passage) -> str:
+    return passage.title if passage.score is None else f"{passage.title} ({passage.score:.3f})"
+
+
+def _listing(answer: Answer, heading: str, numbers: Iterable[int], *, markdown: bool) -> list[str]:
+    items = [f"[{n}] {_label(answer.passages[n - 1])}" for n in numbers]
+    if markdown:
+        return ["", f"**{heading}**", "", *(f"- {item}" for item in items)]
+    return ["", f"{heading}:", *items]
+
+
+def describe_answer(answer: Answer, *, markdown: bool = False) -> str:
+    """Write an answer with the sources it cites.
+
+    :param answer: the answer.
+    :param markdown: whether to write Markdown (bold headings and bullet lists) for a view that draws it, instead
+        of plain lines for a terminal.
+    :return: the text: the answer, then the cited sources, then the retrieved passages it did not cite (so a
+        missing fact can be traced to the search or to the model), then a warning about invented citations if any.
+    """
+    lines = [answer.text]
+    if answer.cited:
+        lines += _listing(answer, "Sources", answer.cited, markdown=markdown)
+    unused = [n for n in range(1, len(answer.passages) + 1) if n not in answer.cited]
+    if unused:
+        lines += _listing(answer, "Retrieved, not cited", unused, markdown=markdown)
+    if answer.invalid:
+        lines += ["", f"Warning: the answer cites sources that do not exist: {list(answer.invalid)}."]
+    return "\n".join(lines)
+
+
+def describe_evaluation(reports: dict[str, Report]) -> str:
+    """Write the retrieval comparison as a Markdown table: one row per metric, one column per retrieval mode.
+
+    The best score of each row is in bold, and all of them are when they tie.
+
+    >>> from minirag.metrics import Report
+    >>> print(describe_evaluation({"a": Report({"mrr": 0.5}), "b": Report({"mrr": 0.75})}).splitlines()[2])
+    | mrr | 0.500 | **0.750** |
+
+    :param reports: the report of each retrieval mode.
+    :return: the table, then a line saying what the cut-offs are.
+    """
+    modes = list(reports)
+    lines = [f"| Metric | {' | '.join(modes)} |", f"|---|{'---:|' * len(modes)}"]
+    for metric in next(iter(reports.values())).scores if reports else ():
+        scores = [reports[mode].scores[metric] for mode in modes]
+        best = max(scores)
+        cells = [f"**{s:.3f}**" if s == best else f"{s:.3f}" for s in scores]
+        lines.append(f"| {metric} | {' | '.join(cells)} |")
+    return "\n".join(
+        [*lines, "", "Higher is better. recall, precision and nDCG at 1, 5 and 10; MRR and MAP over the top 10."]
+    )
+
+
+class AppModel:
+    """Everything the window can do, as plain methods.
+
+    :param bible: the indexed cast. It is synchronized with its folder on creation.
+    """
+
+    def __init__(self, bible: CharacterBible) -> None:
+        self.bible = bible
+        self._digests: dict[str, str] = {}
+        bible.sync()
+
+    @property
+    def has_llm(self) -> bool:
+        """Tell whether questions and consistency checks can be answered.
+
+        :return: ``True`` if the bible has a language model.
+        """
+        return self.bible.llm is not None
+
+    def ask(self, question: str, k: int = 5) -> Answer:
+        """Answer a question from the cast, citing it.
+
+        :param question: the question.
+        :param k: how many chunks to show the model.
+        :return: the answer.
+        :raises RuntimeError: if there is no language model.
+        :raises LlmError: if the model fails.
+        """
+        return self.bible.ask(question, k)
+
+    def benchmark(self) -> Benchmark | None:
+        """Load the vault's golden set.
+
+        :return: the benchmark, or ``None`` if the vault has no ``benchmark.jsonl``.
+        """
+        file = self.bible.folder / "benchmark.jsonl"
+        return Benchmark.load(file) if file.exists() else None
+
+    def cast_map(self) -> list[MapPoint]:
+        """Place the characters on a map, in at most three groups.
+
+        :return: one point per character.
+        """
+        return self.bible.cast_map(min(3, max(1, len(self.bible.names))))
+
+    def check(self) -> list[consistency.Issue]:
+        """Look for contradictions within and between characters.
+
+        :return: the issues found.
+        :raises RuntimeError: if there is no language model.
+        :raises LlmError: if the model fails.
+        """
+        if self.bible.llm is None:
+            raise RuntimeError("no language model: start `mlx_lm.server` and pass --llm-url")
+        return consistency.check_all(self.bible.llm, self.bible)
+
+    def create(self, name: str, role: str = "") -> str:
+        """Start a new character file with the Snowflake sections.
+
+        :param name: the character's name.
+        :param role: the character's role; empty by default.
+        :return: the new file's path.
+        """
+        path = self._free_path(re.sub(r"\W+", "-", name.strip().lower()).strip("-") or "character")
+        _write(self.bible.folder / path, render(new_character(path, name.strip(), role)))
+        self.bible.sync()
+        return path
+
+    def evaluate(self) -> dict[str, Report]:
+        """Measure each retrieval mode on the vault's golden set.
+
+        :return: the report of each mode.
+        :raises FileNotFoundError: if the vault has no golden set.
+        """
+        golden = self.benchmark()
+        if golden is None:
+            raise FileNotFoundError(NO_BENCHMARK)
+        return {
+            mode: evaluate(lambda q, k, m=mode: self.bible.paths(q, k, m), golden)  # type: ignore[misc]
+            for mode in MODES
+        }
+
+    def listing(self) -> list[tuple[str, str]]:
+        """List the characters for the sidebar.
+
+        :return: ``(path, name)`` pairs, sorted by name.
+        """
+        rows = self.bible.db.select("characters")
+        return sorted(((str(r["path"]), str(r["name"])) for r in rows), key=lambda pair: pair[1].lower())
+
+    def open(self, path: str, hits: Iterable[SearchHit] = ()) -> CharacterView:
+        """Read a character's file, with the parts that matched a search marked.
+
+        :param path: the character's file.
+        :param hits: the chunks a search found; those of this character are highlighted.
+        :return: what to show.
+        :raises FileNotFoundError: if the file is gone.
+        """
+        data = (self.bible.folder / path).read_bytes()
+        text = data.decode("utf-8", errors="replace")
+        self._digests[path] = content_hash(data)
+        ranges = highlight_ranges(text, (h.text for h in hits if h.path == path))
+        return CharacterView(
+            path, self.bible.names.get(path, path), text, ranges, self._digests[path], self._portrait(path)
+        )
+
+    def save(self, path: str, text: str, *, overwrite: bool = False) -> tuple[str, ...]:
+        """Write a character's file and bring the index up to date.
+
+        The file is written to a temporary name and then renamed, so a crash never leaves half a file.
+
+        :param path: the character's file.
+        :param text: the new content.
+        :param overwrite: write even if the file changed on disk since it was read; ``False`` by default.
+        :return: the problems the reader found in the saved text, for the user to look at.
+        :raises ConflictError: if the file changed on disk after it was read, and ``overwrite`` is ``False``.
+        """
+        target = self.bible.folder / path
+        if not overwrite and self._changed_on_disk(path, target):
+            raise ConflictError(path)
+        _write(target, text)
+        report = self.bible.sync()
+        self._digests[path] = content_hash(target.read_bytes())
+        return report.problems.get(path, ())
+
+    def search(self, query: str, k: int = 8, mode: str = "auto") -> SearchResult:
+        """Find the chunks that match a query.
+
+        :param query: what the user typed.
+        :param k: how many chunks to return.
+        :param mode: ``"semantic"``, ``"keyword"``, ``"hybrid"`` or ``"auto"`` (meaning alone for a small cast).
+        :return: the hits, and the characters they belong to.
+        """
+        hits = tuple(self.bible.search(query, k, mode))  # type: ignore[arg-type]
+        return SearchResult(query, hits, tuple(dict.fromkeys(h.path for h in hits)))
+
+    def similar(self, path: str, k: int = 5) -> list[Similar]:
+        """Find the characters most like one character.
+
+        :param path: the character's file.
+        :param k: how many to return.
+        :return: the similar characters, most alike first.
+        """
+        return self.bible.similar(path, k)
+
+    def sync(self) -> SyncReport:
+        """Re-read the folder, for edits made outside the app.
+
+        :return: what changed, and what could not be read cleanly.
+        """
+        return self.bible.sync()
+
+    def _changed_on_disk(self, path: str, target: Path) -> bool:
+        known = self._digests.get(path)
+        return known is not None and target.exists() and content_hash(target.read_bytes()) != known
+
+    def _free_path(self, stem: str) -> str:
+        path, number = f"{stem}.md", 2
+        while (self.bible.folder / path).exists():
+            path, number = f"{stem}-{number}.md", number + 1
+        return path
+
+    def _portrait(self, path: str) -> bytes | None:
+        rows = self.bible.db.select("characters", {"path": path})
+        data = rows[0]["portrait"] if rows else None
+        return data if isinstance(data, bytes) else None
+
+
+def _write(target: Path, text: str) -> None:
+    """Write a file without ever leaving it half-written."""
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=target.parent, delete=False, suffix=".tmp") as handle:
+        handle.write(text)
+    Path(handle.name).replace(target)
 ```
 
 ## `src/minirag/castmap.py`
@@ -2707,7 +3233,9 @@ if TYPE_CHECKING:
 
 REPLY_FORMAT = (
     'Reply with JSON only: {"issues": [{"description": "...", "quotes": ["exact words from the text", "..."]}]}. '
-    'If there is no contradiction reply {"issues": []}. Report only real contradictions, not missing information.'
+    'If there is no contradiction reply {"issues": []}. Report only real contradictions, not missing information. '
+    "A goal, an arc or an epiphany describes how the character changes during the story: it never contradicts "
+    "how the character starts out."
 )
 ONE_PROMPT = (
     "You proofread a character bible for a novel. Find statements about the character that contradict each other. "
@@ -2745,7 +3273,7 @@ def check_all(llm: ChatModel, bible: CharacterBible) -> list[Issue]:
         issues += check_character(llm, bible.character(path))
     for a, b in related_pairs(bible):
         issues += check_pair(llm, bible.character(a), bible.character(b))
-    return issues
+    return _distinct(issues)
 
 
 def check_character(llm: ChatModel, character: Character) -> list[Issue]:
@@ -2769,7 +3297,8 @@ def check_pair(llm: ChatModel, first: Character, second: Character) -> list[Issu
     :param llm: the model that proofreads.
     :param first: one character.
     :param second: the other.
-    :return: the issues found.
+    :return: the issues found, without those whose quotes come from one character only; a contradiction inside one of them is the
+        job of :func:`check_character`.
     :raises LlmError: if the model fails or answers in an unusable format.
     """
     entries = f"# {first.name}\n\n{first.text}\n\n# {second.name}\n\n{second.text}"
@@ -2777,7 +3306,8 @@ def check_pair(llm: ChatModel, first: Character, second: Character) -> list[Issu
         {"role": "system", "content": PAIR_PROMPT + REPLY_FORMAT},
         {"role": "user", "content": entries},
     ]
-    return _issues(llm, messages, (first.path, second.path))
+    found = _issues(llm, messages, (first.path, second.path))
+    return [i for i in found if not i.quotes or (_quotes_in(i, first.text) and _quotes_in(i, second.text))]
 
 
 def related_pairs(bible: CharacterBible) -> list[tuple[str, str]]:
@@ -2797,6 +3327,30 @@ def related_pairs(bible: CharacterBible) -> list[tuple[str, str]]:
             if _mentions(texts[a], bible.names[b]) or _mentions(texts[b], bible.names[a]):
                 pairs.append((a, b))  # noqa: PERF401 - the condition spans two directions
     return pairs
+
+
+def _distinct(issues: list[Issue]) -> list[Issue]:
+    """Drop issues that quote the same words as an earlier one."""
+    seen: set[frozenset[str]] = set()
+    kept: list[Issue] = []
+    for issue in issues:
+        key = frozenset(_plain(q) for q in issue.quotes)
+        if key and key in seen:
+            continue
+        seen.add(key)
+        kept.append(issue)
+    return kept
+
+
+def _plain(text: str) -> str:
+    """Lower-case ``text`` without a leading ``Section:`` label and without surrounding punctuation."""
+    return " ".join(re.sub(r"^\s*\w+:\s+", "", text).lower().split()).strip(" .\"'")
+
+
+def _quotes_in(issue: Issue, text: str) -> bool:
+    """Tell whether at least one of the issue's quotes appears in ``text``."""
+    plain = _plain(text)
+    return any(_plain(q) and _plain(q) in plain for q in issue.quotes)
 
 
 def _issues(llm: ChatModel, messages: list[Message], paths: tuple[str, ...]) -> list[Issue]:
@@ -3031,7 +3585,7 @@ def write_pairs(pairs: Sequence[Pair], path: Path) -> None:
 ## `src/minirag/mlx_backend.py`
 
 ```python
-"""Embed text on Apple Silicon with ``mlx-embeddings``: the real embedder (needs ``pip install minirag-book[mlx]``)."""
+"""Embed text with ``mlx-embeddings``: the real embedder (needs MLX: Apple Silicon, or Linux with the CPU build)."""
 
 import importlib
 from typing import TYPE_CHECKING
@@ -3128,8 +3682,9 @@ class MlxEmbedder:
 ## `src/minirag/factory.py`
 
 ```python
-"""Choose an embedder from a short text such as ``hashing:512`` or ``mlx:mlx-community/all-MiniLM-L6-v2-4bit``."""
+"""Choose an embedder from a short text such as ``hashing:512`` or ``mlx:mlx-community/Qwen3-Embedding-0.6B-8bit``."""
 
+import warnings
 from typing import TYPE_CHECKING
 
 from minirag.embedders import HashingEmbedder
@@ -3137,7 +3692,7 @@ from minirag.embedders import HashingEmbedder
 if TYPE_CHECKING:
     from minirag.embedders import Embedder
 
-DEFAULT_MLX_MODEL = "mlx-community/all-MiniLM-L6-v2-4bit"
+DEFAULT_MLX_MODEL = "mlx-community/Qwen3-Embedding-0.6B-8bit"
 
 
 def make_embedder(spec: str) -> Embedder:
@@ -3146,19 +3701,45 @@ def make_embedder(spec: str) -> Embedder:
     >>> make_embedder("hashing:128").dim
     128
 
-    :param spec: ``hashing``, ``hashing:<dim>``, ``mlx`` (the default model) or ``mlx:<model id>``.
+    :param spec: ``hashing``, ``hashing:<dim>``, ``mlx`` (the default model), ``mlx:<model id>``, or ``auto``: MLX if it
+        works on this machine, otherwise the hashing embedder, with a warning.
     :return: the embedder.
     :raises ValueError: if the specification is not understood.
-    :raises ImportError: for ``mlx`` if ``mlx-embeddings`` is not installed.
+    :raises ImportError: for ``mlx`` if MLX is not installed on this platform.
     """
     kind, _, argument = spec.partition(":")
+    if kind == "auto":
+        return _auto_embedder()
     if kind == "hashing":
         return HashingEmbedder(int(argument) if argument else 256)
     if kind == "mlx":
-        from minirag.mlx_backend import MlxEmbedder  # noqa: PLC0415 - imported late: it needs Apple Silicon
+        return _mlx_embedder(argument or DEFAULT_MLX_MODEL)
+    raise ValueError(f"unknown embedder {spec!r}: use auto, hashing[:dim] or mlx[:model]")
 
-        return MlxEmbedder(argument or DEFAULT_MLX_MODEL)
-    raise ValueError(f"unknown embedder {spec!r}: use hashing[:dim] or mlx[:model]")
+
+def _mlx_embedder(model: str) -> Embedder:
+    from minirag.mlx_backend import MlxEmbedder  # noqa: PLC0415 - imported late: MLX is not available everywhere
+
+    try:
+        return MlxEmbedder(model)
+    except ModuleNotFoundError as error:
+        if (error.name or "").partition(".")[0].startswith("mlx"):
+            raise ImportError(
+                f"MLX is not installed here (`{error.name}`): it needs Apple Silicon, or Linux with the CPU or CUDA build"
+            ) from error
+        raise
+
+
+def _auto_embedder() -> Embedder:
+    try:
+        return _mlx_embedder(DEFAULT_MLX_MODEL)
+    except Exception as error:  # noqa: BLE001 - any failure (no MLX, no network for the first download) means: fall back
+        warnings.warn(
+            f"the MLX embedder is not available ({error}); using the hashing embedder, which only matches words "
+            "the question and the text share",
+            stacklevel=3,
+        )
+        return HashingEmbedder()
 ```
 
 ## `src/minirag/cli.py`
@@ -3173,6 +3754,8 @@ from typing import TYPE_CHECKING
 
 from minirag import consistency
 from minirag import finetune
+from minirag.appmodel import AppModel
+from minirag.appmodel import describe_answer
 from minirag.bible import CharacterBible
 from minirag.demo import benchmark as demo_benchmark
 from minirag.demo import write_demo
@@ -3212,8 +3795,12 @@ def _bible(args: argparse.Namespace, *, llm: bool = False) -> CharacterBible:
 
 
 def _synced(args: argparse.Namespace, *, llm: bool = False) -> tuple[CharacterBible, SyncReport]:
-    state = Path(args.state) if args.state else None
-    model = OpenAiChat(args.llm_url, args.llm_model) if llm else None
+    state = None if args.no_state else Path(args.state) if args.state else Path(args.vault) / ".minirag"
+    model = (
+        OpenAiChat(args.llm_url, args.llm_model, thinking_tokens=args.llm_thinking_tokens, think=args.llm_think)
+        if llm
+        else None
+    )
     bible = CharacterBible(
         Path(args.vault), make_embedder(args.embedder), llm=model, state_dir=state, index_kind=args.index
     )
@@ -3223,11 +3810,15 @@ def _synced(args: argparse.Namespace, *, llm: bool = False) -> tuple[CharacterBi
     return bible, report
 
 
+def _app(args: argparse.Namespace) -> int:
+    from minirag.ui.app import run  # noqa: PLC0415 - imported late: Qt is only needed for the window
+
+    return run(AppModel(_bible(args, llm=True)))
+
+
 def _ask(args: argparse.Namespace) -> int:
     answer = _bible(args, llm=True).ask(args.question, args.k)
-    print(answer.text)
-    for number in answer.cited:
-        print(f"  [{number}] {answer.passages[number - 1].title}")
+    print(describe_answer(answer))
     if answer.invalid:
         print(f"warning: the answer cites sources that do not exist: {list(answer.invalid)}", file=sys.stderr)
     return 0
@@ -3283,19 +3874,31 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("vault", help="the folder of Markdown character files")
-    common.add_argument("--embedder", default="hashing", help="hashing[:dim] or mlx[:model-id] (default: hashing)")
-    common.add_argument("--state", help="a folder to keep the index in between runs")
+    common.add_argument(
+        "--embedder",
+        default="auto",
+        help="auto, hashing[:dim] or mlx[:model-id] (default: auto: MLX if it works, else hashing)",
+    )
+    common.add_argument(
+        "--state", help="the folder that keeps the embeddings and index between runs (default: .minirag in the vault)"
+    )
+    common.add_argument("--no-state", action="store_true", help="keep them in memory only: rebuilt on every run")
     common.add_argument("--index", default="hnsw", choices=["hnsw", "flat", "none"])
     common.add_argument(
-        "--llm-url", default="http://127.0.0.1:8000/v1", help="an OpenAI-compatible server, e.g. mlx_lm.server"
+        "--llm-url", default="http://127.0.0.1:8080/v1", help="an OpenAI-compatible server, e.g. mlx_lm.server"
     )
-    common.add_argument("--llm-model", default="default")
+    common.add_argument("--llm-model", default="default_model")
+    common.add_argument("--llm-think", action="store_true", help="let a model that can think do so (slower)")
+    common.add_argument(
+        "--llm-thinking-tokens", type=int, default=4096, help="extra tokens for models that think before answering"
+    )
     sub.add_parser("demo", help="write a demo cast and golden set into VAULT").add_argument("vault")
+    sub.add_parser("app", parents=[common], help="open the Character Bible window")
     sub.add_parser("sync", parents=[common], help="index the vault and report what changed")
     search = sub.add_parser("search", parents=[common], help="find the best-matching chunks")
     search.add_argument("query")
     search.add_argument("-k", type=int, default=5)
-    search.add_argument("--mode", default="hybrid", choices=["semantic", "keyword", "hybrid"])
+    search.add_argument("--mode", default="auto", choices=["auto", "semantic", "keyword", "hybrid"])
     similar = sub.add_parser("similar", parents=[common], help="find characters like one character")
     similar.add_argument("path")
     similar.add_argument("-k", type=int, default=5)
@@ -3335,6 +3938,7 @@ def _sync(args: argparse.Namespace) -> int:
 
 
 COMMANDS: dict[str, Command] = {
+    "app": _app,
     "ask": _ask,
     "check": _check,
     "demo": _demo,
@@ -3395,6 +3999,895 @@ __all__ = [
     "evaluate",
     "reciprocal_rank_fusion",
 ]
+```
+
+## `src/minirag/ui/__init__.py`
+
+```python
+"""Draw the Character Bible as a desktop window with PySide6 (Qt).
+
+Everything the window decides is decided by :class:`~minirag.appmodel.AppModel`, which has no Qt import and is
+tested without a window; this package only draws and forwards clicks.
+"""
+```
+
+## `src/minirag/ui/app.py`
+
+```python
+"""Start the Character Bible app: create the application, show the window, run the event loop."""
+
+import sys
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from minirag.ui import theme
+from minirag.ui.window import MainWindow
+
+if TYPE_CHECKING:
+    from minirag.appmodel import AppModel
+
+
+def run(model: AppModel) -> int:
+    """Open the window and run until the user quits.
+
+    Edits made in other programs are picked up whenever the application becomes active again.
+
+    :param model: what the window can do.
+    :return: the exit status.
+    """
+    existing = QApplication.instance()
+    app = existing if isinstance(existing, QApplication) else QApplication(sys.argv[:1])
+    app.setApplicationName("Character Bible")
+    theme.apply(app)
+    window = MainWindow(model)
+
+    def activated(state: Qt.ApplicationState) -> None:
+        if state == Qt.ApplicationState.ApplicationActive:
+            window.refresh_from_disk()
+
+    app.applicationStateChanged.connect(activated)
+    window.show()
+    return app.exec()
+```
+
+## `src/minirag/ui/dialogs.py`
+
+```python
+"""Ask the user a question in a dialog."""
+
+from typing import TYPE_CHECKING
+from typing import Literal
+
+from PySide6.QtWidgets import QInputDialog
+from PySide6.QtWidgets import QMessageBox
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QWidget
+
+type Choice = Literal["first", "second", "cancel"]
+"""What a confirmation ended with: the first button, the second, or Cancel (or Escape)."""
+
+
+def confirm(parent: QWidget | None, message: str, detail: str, first: str, second: str) -> Choice:
+    """Ask a question with two actions and a Cancel.
+
+    :param parent: the window the dialog belongs to.
+    :param message: the bold line.
+    :param detail: the explanation.
+    :param first: the title of the default button.
+    :param second: the title of the second button.
+    :return: ``"first"``, ``"second"`` or ``"cancel"``.
+    """
+    box = QMessageBox(QMessageBox.Icon.Question, "Character Bible", message, parent=parent)
+    box.setInformativeText(detail)
+    one = box.addButton(first, QMessageBox.ButtonRole.AcceptRole)
+    two = box.addButton(second, QMessageBox.ButtonRole.DestructiveRole)
+    box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(one)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked is one:
+        return "first"
+    return "second" if clicked is two else "cancel"
+
+
+def ask_text(parent: QWidget | None, message: str, button: str) -> str | None:
+    """Ask for one line of text.
+
+    :param parent: the window the dialog belongs to.
+    :param message: the question.
+    :param button: the title of the button that accepts.
+    :return: what was typed, or ``None`` if the user cancelled or typed nothing.
+    """
+    dialog = QInputDialog(parent)
+    dialog.setWindowTitle("Character Bible")
+    dialog.setLabelText(message)
+    dialog.setOkButtonText(button)
+    if not dialog.exec():
+        return None
+    return dialog.textValue().strip() or None
+```
+
+## `src/minirag/ui/mapview.py`
+
+```python
+"""Draw the cast map: one dot per character, coloured by group, clickable."""
+
+from typing import TYPE_CHECKING
+from typing import override
+
+from PySide6.QtCore import QPointF
+from PySide6.QtCore import Qt
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QColor
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QWidget
+
+from minirag.appmodel import scale_points
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtGui import QPaintEvent
+
+    from minirag.bible import MapPoint
+
+DOT = 7.0
+HIT = 14.0
+LABEL_ROOM = 120.0  # space kept free on the right, so that the last label is not cut off
+COLOURS = ("#2f6fed", "#f08c00", "#2f9e44", "#d6336c", "#7048e8", "#0c8599")
+
+
+class MapView(QWidget):
+    """Show characters as dots; clicking one emits its file.
+
+    :param points: the characters to draw.
+    """
+
+    selected = Signal(str)
+
+    def __init__(self, points: Sequence[MapPoint], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.points = list(points)
+        self.setMinimumSize(520, 380)
+
+    def positions(self) -> list[tuple[float, float]]:
+        """Return where each dot is, in this widget's coordinates.
+
+        :return: one ``(x, y)`` per point.
+        """
+        return scale_points([(p.x, p.y) for p in self.points], self.width() - LABEL_ROOM, self.height())
+
+    @override
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Draw every dot with its label."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for point, (x, y) in zip(self.points, self.positions(), strict=True):
+            painter.setBrush(QColor(COLOURS[point.group % len(COLOURS)]))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QPointF(x, y), DOT, DOT)
+            painter.setPen(self.palette().text().color())
+            painter.drawText(QPointF(x + DOT + 4, y + 4), point.name)
+        painter.end()
+
+    @override
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        """Select the character under the pointer, if there is one."""
+        click = event.position()
+        for point, (x, y) in zip(self.points, self.positions(), strict=True):
+            if abs(click.x() - x) <= HIT and abs(click.y() - y) <= HIT:
+                self.selected.emit(point.path)
+                return
+```
+
+## `src/minirag/ui/theme.py`
+
+```python
+"""Give the window one look on every platform: a Fusion base and a style sheet that follows the system palette."""
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+STYLE = """
+* { font-size: 13px; }
+QToolBar { border: 0; padding: 8px 12px; spacing: 6px; }
+QToolBar QToolButton { padding: 6px 14px; border-radius: 7px; border: 1px solid transparent; }
+QToolBar QToolButton:hover { background: palette(midlight); }
+QLineEdit { border: 1px solid palette(mid); border-radius: 8px; padding: 6px 10px; background: palette(base); }
+QLineEdit:focus { border: 1px solid palette(highlight); }
+QListWidget { border: 0; border-right: 1px solid palette(midlight); padding: 8px; outline: 0; background: palette(base); }
+QListWidget::item { padding: 8px 10px; border-radius: 6px; margin: 1px 0; }
+QListWidget::item:selected { background: palette(highlight); color: palette(highlighted-text); }
+QLabel#title { font-size: 22px; font-weight: 600; }
+QPushButton { padding: 7px 16px; border-radius: 7px; border: 1px solid palette(mid); background: palette(button); }
+QPushButton:hover { background: palette(midlight); }
+QPushButton:checked { border-color: palette(highlight); background: palette(midlight); }
+QPushButton:disabled { color: palette(mid); border-color: palette(midlight); }
+QPushButton#primary { background: palette(highlight); color: palette(highlighted-text); border-color: palette(highlight); }
+QPushButton#primary:disabled { background: palette(button); color: palette(mid); border-color: palette(midlight); }
+QTabWidget::pane { border: 1px solid palette(midlight); border-radius: 8px; top: -1px; }
+QTabBar::tab { padding: 8px 18px; border: 0; border-bottom: 2px solid transparent; color: palette(mid); }
+QTabBar::tab:selected { border-bottom: 2px solid palette(highlight); color: palette(text); }
+QPlainTextEdit, QTextBrowser { border: 0; padding: 14px; background: palette(base); }
+QMenu { background: palette(base); border: 1px solid palette(mid); border-radius: 8px; padding: 6px; }
+QMenu::item { padding: 7px 14px 7px 12px; border-radius: 5px; min-width: 190px; }
+QMenu::item:selected { background: palette(highlight); color: palette(highlighted-text); }
+QSplitter::handle:horizontal { background: palette(midlight); width: 1px; }
+QStatusBar, QStatusBar QLabel { color: palette(text); }
+"""
+
+
+def apply(app: QApplication) -> None:
+    """Apply the look to the whole application.
+
+    :param app: the running application.
+    """
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+```
+
+## `src/minirag/ui/window.py`
+
+```python
+"""Build the main window and decide what every click, key and edit does."""
+
+from typing import TYPE_CHECKING
+from typing import override
+
+from PySide6.QtCore import QByteArray
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction
+from PySide6.QtGui import QColor
+from PySide6.QtGui import QFont
+from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QTextCharFormat
+from PySide6.QtGui import QTextCursor
+from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QHBoxLayout
+from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLineEdit
+from PySide6.QtWidgets import QListWidget
+from PySide6.QtWidgets import QListWidgetItem
+from PySide6.QtWidgets import QMainWindow
+from PySide6.QtWidgets import QMenu
+from PySide6.QtWidgets import QPlainTextEdit
+from PySide6.QtWidgets import QProgressBar
+from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QSizePolicy
+from PySide6.QtWidgets import QSplitter
+from PySide6.QtWidgets import QStackedWidget
+from PySide6.QtWidgets import QTabWidget
+from PySide6.QtWidgets import QTextBrowser
+from PySide6.QtWidgets import QTextEdit
+from PySide6.QtWidgets import QVBoxLayout
+from PySide6.QtWidgets import QWidget
+
+from minirag.appmodel import ConflictError
+from minirag.appmodel import body_markdown
+from minirag.appmodel import describe_answer
+from minirag.appmodel import describe_evaluation
+from minirag.appmodel import describe_issues
+from minirag.appmodel import highlighted_lines
+from minirag.ui.dialogs import ask_text
+from minirag.ui.dialogs import confirm
+from minirag.ui.mapview import MapView
+from minirag.ui.worker import run_in_background
+
+if TYPE_CHECKING:
+    from PySide6.QtGui import QCloseEvent
+
+    from minirag.appmodel import AppModel
+    from minirag.appmodel import CharacterView
+    from minirag.appmodel import SearchResult
+    from minirag.consistency import Issue
+    from minirag.metrics import Report
+    from minirag.rag import Answer
+
+READER_CSS = "h1 { font-size: 24px; } h2 { font-size: 17px; margin-top: 18px; } p { line-height: 140%; }"
+PLACEHOLDERS = {"search": "Search characters", "ask": "Ask about the cast"}
+TAB_CHARACTER, TAB_ANSWER, TAB_EVALUATION = 0, 1, 2
+PEN = QColor(255, 226, 90, 150)
+
+
+def embedder_note(name: str) -> str:
+    """Say which embedder the window searches with, and warn about the one that only matches shared words.
+
+    >>> embedder_note("mlx-all-MiniLM-L6-v2-4bit")
+    'Embedder: mlx-all-MiniLM-L6-v2-4bit'
+    >>> embedder_note("hashing-256")
+    'Embedder: hashing-256 (matches shared words only: start with --embedder mlx for meaning)'
+
+    :param name: the embedder's name.
+    :return: the text for the status bar.
+    """
+    note = f"Embedder: {name}"
+    return (
+        f"{note} (matches shared words only: start with --embedder mlx for meaning)"
+        if name.startswith("hashing")
+        else note
+    )
+
+
+def make_text(*, editable: bool) -> QPlainTextEdit:
+    """Make a monospaced text area.
+
+    :param editable: whether the user may type in it.
+    :return: the widget.
+    """
+    edit = QPlainTextEdit()
+    edit.setReadOnly(not editable)
+    font = QFont("Menlo")
+    font.setStyleHint(QFont.StyleHint.Monospace)
+    edit.setFont(font)
+    return edit
+
+
+def mark(edit: QPlainTextEdit, ranges: list[tuple[int, int]]) -> None:
+    """Paint ranges of a text area with a highlighter-pen background, without changing its text.
+
+    :param edit: the text area.
+    :param ranges: ``(start, length)`` in UTF-16 units, as :func:`~minirag.appmodel.highlight_ranges` gives them,
+        which is how Qt counts positions too.
+    """
+    selections: list[QTextEdit.ExtraSelection] = []
+    for start, length in ranges:
+        selection = QTextEdit.ExtraSelection()
+        cursor = QTextCursor(edit.document())
+        cursor.setPosition(start)
+        cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+        selection.cursor = cursor  # type: ignore[attr-defined]
+        selection.format = QTextCharFormat()  # type: ignore[attr-defined]
+        selection.format.setBackground(PEN)  # type: ignore[attr-defined]
+        selections.append(selection)
+    edit.setExtraSelections(selections)
+    if ranges:
+        cursor = QTextCursor(edit.document())
+        cursor.setPosition(ranges[0][0])
+        edit.setTextCursor(cursor)
+        edit.centerCursor()
+
+
+def mark_lines(view: QTextBrowser, lines: list[str]) -> None:
+    """Highlight each line wherever it occurs in a rendered view, and scroll to the first.
+
+    :param view: the rendered text.
+    :param lines: the lines to look for, as plain text.
+    """
+    selections: list[QTextEdit.ExtraSelection] = []
+    for line in lines:
+        cursor = view.document().find(line)
+        if cursor.isNull():
+            continue
+        selection = QTextEdit.ExtraSelection()
+        selection.cursor = cursor  # type: ignore[attr-defined]
+        selection.format = QTextCharFormat()  # type: ignore[attr-defined]
+        selection.format.setBackground(PEN)  # type: ignore[attr-defined]
+        selections.append(selection)
+    view.setExtraSelections(selections)
+    if selections:
+        caret = QTextCursor(view.document())
+        caret.setPosition(selections[0].cursor.selectionStart())  # type: ignore[attr-defined]
+        view.setTextCursor(caret)
+        view.ensureCursorVisible()
+
+
+class MainWindow(QMainWindow):
+    """Own the views and the state the user is looking at.
+
+    :param model: what the window can do.
+    """
+
+    def __init__(self, model: AppModel) -> None:
+        super().__init__()
+        self.model = model
+        self.result: SearchResult | None = None
+        self.current: CharacterView | None = None
+        self.rows = model.listing()
+        self.matched: set[str] = set()
+        self.dialog: QDialog | None = None
+        self.setWindowTitle("Character Bible")
+        self.resize(1120, 740)
+        self._build_toolbar()
+        self._build_body()
+        self._build_menu()
+        self.fill_list()
+        if self.rows:
+            self.select(self.rows[0][0])
+
+    # --- what the user does -------------------------------------------------------------------------------------
+
+    def selection_changed(self, row: int) -> None:
+        """Open the character the user clicked in the sidebar."""
+        if 0 <= row < len(self.rows):
+            self.open(self.rows[row][0])
+
+    def search_typed(self, text: str) -> None:
+        """Search as the user types; questions wait for Enter."""
+        if self.mode == "search":
+            self.run_search(text)
+
+    def search_entered(self) -> None:
+        """Run what the user typed when they pressed Enter, as a search or a question."""
+        text = self.search.text()
+        if self.mode == "ask":
+            self.ask(text.strip())
+        else:
+            self.run_search(text)
+
+    @property
+    def mode(self) -> str:
+        """Tell what the search field does: it asks while the Answer tab is showing, and searches otherwise."""
+        return "ask" if self.tabs.currentIndex() == TAB_ANSWER else "search"
+
+    def tab_changed(self) -> None:
+        """Show what the search field will do now."""
+        self.search.setPlaceholderText(PLACEHOLDERS[self.mode])
+
+    def set_editing(self, *, editing: bool) -> None:
+        """Show the character as editable Markdown source, or drawn as Markdown."""
+        self.page.setCurrentWidget(self.editor if editing else self.reader)
+
+    def draw_markdown(self) -> None:
+        """Draw the character's Markdown, without its front matter, in the reading view."""
+        self.reader.setMarkdown(body_markdown(self.editor.toPlainText()))
+
+    def focus_search(self) -> None:
+        """Put the cursor in the search field."""
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def new_character(self) -> None:
+        """Ask for a name and start a new character file."""
+        name = ask_text(self, "New character", "Create")
+        if name and self.leave():
+            path = self.model.create(name)
+            self.rows = self.model.listing()
+            self.fill_list()
+            self.select(path)
+            self.edit_button.setChecked(True)
+            self.editor.setFocus()
+
+    def run_search(self, text: str) -> None:
+        """Find the characters that match, mark them in the sidebar and open the best one."""
+        query = text.strip()
+        self.result = self.model.search(query) if query else None
+        self.matched = set(self.result.paths) if self.result else set()
+        self.fill_list()
+        self.statusBar().showMessage(f"{len(self.matched)} characters match." if query else "")
+        if self.result and self.result.paths:
+            self.select(self.result.paths[0])
+
+    def ask(self, question: str) -> None:
+        """Answer a question with the local model, off the GUI thread."""
+        if not question:
+            return
+        self.statusBar().showMessage("Asking the local model...")
+        self.answer.setPlainText("Thinking...")
+        self.tabs.setCurrentIndex(TAB_ANSWER)
+        run_in_background(lambda: self.model.ask(question), self._answered)
+
+    def select(self, path: str) -> None:
+        """Select a character in the sidebar and open it."""
+        self._select_row(path)
+        self.open(path)
+
+    def open(self, path: str) -> None:
+        """Show a character's file, with the parts a search matched highlighted."""
+        if not self.leave():
+            if self.current is not None:
+                self._select_row(self.current.path)
+            return
+        view = self.model.open(path, self.result.hits if self.result else ())
+        self.current = view
+        self.editor.setPlainText(view.text)
+        self.editor.document().setModified(False)
+        mark(self.editor, list(view.highlights))
+        mark_lines(self.reader, highlighted_lines(view.text, view.highlights))
+        self.name_label.setText(view.name)
+        self._show_portrait(view.portrait)
+        self.similar_button.setEnabled(True)
+        self.tabs.setCurrentIndex(TAB_CHARACTER)
+
+    def leave(self) -> bool:
+        """Settle unsaved edits before the window shows something else or closes.
+
+        :return: ``True`` if it is fine to go on, ``False`` if the user cancelled.
+        """
+        if not self.editor.document().isModified() or self.current is None:
+            return True
+        choice = confirm(
+            self, f"Save changes to {self.current.name}?", "Your edits are lost if you discard them.", "Save", "Discard"
+        )
+        return self.save() if choice == "first" else choice == "second"
+
+    def save(self) -> bool:
+        """Save the character's file, asking what to do if it changed on disk meanwhile.
+
+        :return: ``True`` if the file was saved.
+        """
+        view = self.current
+        if view is None:
+            return False
+        text = self.editor.toPlainText()
+        try:
+            problems = self.model.save(view.path, text)
+        except ConflictError:
+            return self._resolve_conflict(view, text)
+        self._saved(view, problems)
+        return True
+
+    def show_map(self) -> None:
+        """Open the cast map in a dialog; clicking a dot opens that character."""
+        view = MapView(self.model.cast_map())
+        view.selected.connect(self._map_selected)
+        self._open_dialog("Cast map", view)
+
+    def show_check(self) -> None:
+        """Open the consistency check in a dialog, and run it off the GUI thread."""
+        self.check_text = make_text(editable=False)
+        self.check_text.setPlainText(
+            "Checking every character, and every pair that looks related, with the local model.\n\nThis can take a few minutes."
+        )
+        self.busy = QProgressBar()
+        self.busy.setRange(0, 0)
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.addWidget(self.check_text)
+        layout.addWidget(self.busy)
+        self._open_dialog("Consistency check", box)
+        run_in_background(self.model.check, self._checked)
+
+    def run_evaluation(self) -> None:
+        """Measure the retrieval modes on the vault's golden set, off the GUI thread."""
+        self.statusBar().showMessage("Measuring...")
+        self.evaluation.setPlainText("Measuring retrieval on benchmark.jsonl...")
+        run_in_background(self.model.evaluate, self._evaluated)
+
+    def refresh_from_disk(self) -> None:
+        """Pick up edits made outside the app; called whenever the app becomes active."""
+        report = self.model.sync()
+        if report.unchanged:
+            return
+        self.rows = self.model.listing()
+        self.fill_list()
+        current = self.current
+        if current is not None and current.path in report.changed + report.removed:
+            self._current_changed(current, removed=current.path in report.removed)
+        elif current is not None:
+            self._select_row(current.path)
+
+    def fill_list(self) -> None:
+        """Fill the sidebar; a character the search matched is bold on a highlighter-pen background."""
+        self.sidebar.blockSignals(True)  # noqa: FBT003
+        self.sidebar.clear()
+        for path, name in self.rows:
+            item = QListWidgetItem(name)
+            if path in self.matched:
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+                item.setBackground(PEN)
+                item.setForeground(QColor("#2b2b2b"))
+            self.sidebar.addItem(item)
+        self.sidebar.blockSignals(False)  # noqa: FBT003
+        if self.current is not None:
+            self._select_row(self.current.path)
+
+    def fill_similar(self) -> None:
+        """Fill the menu of the Similar button with the characters most like the open one."""
+        self.similar_menu.clear()
+        if self.current is None:
+            return
+        for other in self.model.similar(self.current.path):
+            action = self.similar_menu.addAction(f"{other.name}\t{other.score:.2f}")
+            action.triggered.connect(lambda _checked=False, path=other.path: self.select(path))
+
+    @override
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Offer to save unsaved edits before closing."""
+        if self.leave():
+            event.accept()
+        else:
+            event.ignore()
+
+    # --- building the views -------------------------------------------------------------------------------------
+
+    def _build_toolbar(self) -> None:
+        bar = self.addToolBar("Main")
+        bar.setMovable(False)
+        for title, shortcut, slot in (
+            ("New", "Ctrl+N", self.new_character),
+            ("Cast map", "", self.show_map),
+            ("Check", "", self.show_check),
+        ):
+            action = QAction(title, self)
+            action.setShortcut(QKeySequence(shortcut))
+            action.triggered.connect(slot)
+            bar.addAction(action)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        bar.addWidget(spacer)
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText(PLACEHOLDERS["search"])
+        self.search.setFixedWidth(280)
+        self.search.textChanged.connect(self.search_typed)
+        self.search.returnPressed.connect(self.search_entered)
+        bar.addWidget(self.search)
+
+    def _build_body(self) -> None:
+        self.sidebar = QListWidget()
+        self.sidebar.setMinimumWidth(200)
+        self.sidebar.currentRowChanged.connect(self.selection_changed)
+        split = QSplitter()
+        split.setHandleWidth(1)
+        split.addWidget(self.sidebar)
+        split.addWidget(self._build_detail())
+        split.setStretchFactor(1, 1)
+        self.setCentralWidget(split)
+        self.statusBar().addPermanentWidget(QLabel(embedder_note(self.model.bible.embedder.name)))
+
+    def _build_detail(self) -> QWidget:
+        detail = QWidget()
+        layout = QVBoxLayout(detail)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self.portrait = QLabel()
+        self.portrait.setFixedSize(40, 40)
+        self.name_label = QLabel()
+        self.name_label.setObjectName("title")
+        self.similar_button = QPushButton("Similar characters")
+        self.similar_button.setEnabled(False)
+        self.similar_menu = QMenu(self.similar_button)
+        self.similar_menu.aboutToShow.connect(self.fill_similar)
+        self.similar_button.setMenu(self.similar_menu)
+        self.edit_button = QPushButton("Edit")
+        self.edit_button.setCheckable(True)
+        self.edit_button.toggled.connect(lambda checked=False: self.set_editing(editing=checked))
+        self.save_button = QPushButton("Save")
+        self.save_button.setObjectName("primary")
+        self.save_button.setEnabled(False)
+        self.save_button.clicked.connect(self.save)
+        for widget in (self.portrait, self.name_label):
+            top.addWidget(widget)
+        top.addStretch()
+        top.addWidget(self.similar_button)
+        top.addWidget(self.edit_button)
+        top.addWidget(self.save_button)
+        layout.addLayout(top)
+        self.tabs = QTabWidget()
+        self._add_tabs()
+        self.tabs.currentChanged.connect(self.tab_changed)
+        layout.addWidget(self.tabs)
+        return detail
+
+    def _add_tabs(self) -> None:
+        self.editor = make_text(editable=True)
+        self.editor.document().modificationChanged.connect(self.save_button.setEnabled)
+        self.editor.textChanged.connect(self.draw_markdown)
+        self.reader = QTextBrowser()
+        self.reader.setOpenExternalLinks(True)
+        self.reader.document().setDefaultStyleSheet(READER_CSS)
+        self.reader.document().setDocumentMargin(10)
+        self.page = QStackedWidget()
+        self.page.addWidget(self.reader)
+        self.page.addWidget(self.editor)
+        self.tabs.addTab(self.page, "Character")
+        self.answer = QTextBrowser()
+        self.answer.setPlainText("Type a question in the field above and press Enter.")
+        self.tabs.addTab(self.answer, "Answer")
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        button = QPushButton("Run evaluation")
+        button.clicked.connect(self.run_evaluation)
+        self.evaluation = QTextBrowser()
+        self.evaluation.setPlainText("Compares keyword, semantic and hybrid search on the vault's benchmark.jsonl.")
+        row = QHBoxLayout()
+        row.addWidget(button)
+        row.addStretch()
+        layout.addLayout(row)
+        layout.addWidget(self.evaluation)
+        self.tabs.addTab(page, "Evaluation")
+
+    def _build_menu(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
+        for title, shortcut, slot in (
+            ("&New character", "Ctrl+N", self.new_character),
+            ("&Save", "Ctrl+S", self.save),
+            ("&Quit", "Ctrl+Q", self.close),
+        ):
+            action = file_menu.addAction(title)
+            action.setShortcut(QKeySequence(shortcut))
+            action.triggered.connect(slot)
+        find = self.menuBar().addMenu("&Edit").addAction("&Search")
+        find.setShortcut(QKeySequence("Ctrl+F"))
+        find.triggered.connect(self.focus_search)
+
+    # --- helpers ------------------------------------------------------------------------------------------------
+
+    def _show_portrait(self, data: bytes | None) -> None:
+        pixmap = QPixmap()
+        if data and pixmap.loadFromData(QByteArray(data)):
+            self.portrait.setPixmap(
+                pixmap.scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+            self.portrait.show()
+        else:
+            self.portrait.clear()
+            self.portrait.hide()
+
+    def _select_row(self, path: str) -> None:
+        paths = [p for p, _ in self.rows]
+        if path in paths:
+            self.sidebar.blockSignals(True)  # noqa: FBT003
+            self.sidebar.setCurrentRow(paths.index(path))
+            self.sidebar.blockSignals(False)  # noqa: FBT003
+
+    def _saved(self, view: CharacterView, problems: tuple[str, ...]) -> None:
+        self.editor.document().setModified(False)
+        self.rows = self.model.listing()
+        self.fill_list()
+        self._select_row(view.path)
+        self.name_label.setText(self.model.bible.names.get(view.path, view.name))
+        note = f" Could not read cleanly: {'; '.join(problems)}" if problems else ""
+        self.statusBar().showMessage(f"Saved.{note}")
+
+    def _resolve_conflict(self, view: CharacterView, text: str) -> bool:
+        choice = confirm(
+            self,
+            f"{view.name} changed on disk",
+            "Another program edited this file after it was opened here. Saving would overwrite that change.",
+            "Keep my version",
+            "Load the file on disk",
+        )
+        if choice == "first":
+            self._saved(view, self.model.save(view.path, text, overwrite=True))
+            return True
+        if choice == "second":
+            self.model.sync()
+            self.editor.document().setModified(False)
+            self.open(view.path)
+        return False
+
+    def _current_changed(self, view: CharacterView, *, removed: bool) -> None:
+        if removed:
+            self.current = None
+            self.editor.setPlainText("")
+            self.editor.document().setModified(False)
+            self.name_label.setText("")
+            self.statusBar().showMessage(f"{view.name} was deleted outside the app.")
+        elif self.editor.document().isModified():
+            self.statusBar().showMessage(f"{view.name} changed on disk; saving will ask what to do.")
+        else:
+            self.open(view.path)
+            self.statusBar().showMessage(f"{view.name} was changed outside the app and has been reloaded.")
+
+    def _answered(self, outcome: Answer | Exception) -> None:
+        if isinstance(outcome, Exception):
+            self.answer.setPlainText(f"Could not answer: {outcome}")
+            self.statusBar().showMessage("The question failed.")
+            return
+        self.answer.setMarkdown(describe_answer(outcome, markdown=True))
+        by_name = {name: path for path, name in self.rows}
+        cited = {by_name.get(passage.title.split(" · ")[0]) for passage in outcome.cited_passages}
+        self.matched = {path for path in cited if path}
+        self.fill_list()
+        self.statusBar().showMessage("Answered.")
+
+    def _checked(self, outcome: list[Issue] | Exception) -> None:
+        self.busy.hide()
+        names = dict(self.rows)
+        text = f"Could not check: {outcome}" if isinstance(outcome, Exception) else describe_issues(outcome, names)
+        self.check_text.setPlainText(text)
+
+    def _evaluated(self, outcome: dict[str, Report] | Exception) -> None:
+        if isinstance(outcome, Exception):
+            self.evaluation.setPlainText(str(outcome))
+        else:
+            self.evaluation.setMarkdown(describe_evaluation(outcome))
+        self.statusBar().showMessage("")
+        self.tabs.setCurrentIndex(TAB_EVALUATION)
+
+    def _map_selected(self, path: str) -> None:
+        if self.dialog is not None:
+            self.dialog.close()
+        self.select(path)
+
+    def _open_dialog(self, title: str, content: QWidget) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(content)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.close)
+        layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
+        dialog.resize(720, 520)
+        self.dialog = dialog
+        dialog.open()
+```
+
+## `src/minirag/ui/worker.py`
+
+```python
+"""Run slow work (a local model can take minutes) off the GUI thread, and hand the result back to it."""
+
+from typing import TYPE_CHECKING
+from typing import cast
+from typing import override
+
+from PySide6.QtCore import QObject
+from PySide6.QtCore import QRunnable
+from PySide6.QtCore import Qt
+from PySide6.QtCore import QThreadPool
+from PySide6.QtCore import Signal
+from PySide6.QtCore import Slot
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_ACTIVE: set[object] = set()
+
+
+class _Delivery(QObject):
+    """Live on the GUI thread and call back from it when a worker has finished."""
+
+    finished = Signal(object)
+
+    def __init__(self, done: Callable[[object], None]) -> None:
+        super().__init__()
+        self._done = done
+        self.finished.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
+
+    @Slot(object)
+    def _deliver(self, result: object) -> None:
+        _ACTIVE.discard(self)
+        self._done(result)
+
+
+class _Task(QRunnable):
+    """Call a function on a pool thread and emit what it returned, or the exception it raised."""
+
+    def __init__(self, work: Callable[[], object], delivery: _Delivery) -> None:
+        super().__init__()
+        self._work = work
+        self._delivery = delivery
+
+    @override
+    def run(self) -> None:
+        """Do the work; never let an exception escape the thread.
+
+        If the window was closed while the work ran, the delivery object is gone and the result has nowhere to go.
+        """
+        try:
+            result: object = self._work()
+        except Exception as error:  # noqa: BLE001 - handed to the caller
+            result = error
+        try:
+            self._delivery.finished.emit(result)
+        except RuntimeError:
+            return
+
+
+def run_in_background[T](work: Callable[[], T], done: Callable[[T | Exception], None]) -> None:
+    """Call ``work`` on a worker thread, then call ``done`` with its result on the GUI thread.
+
+    An exception raised by ``work`` is passed to ``done`` as the result instead of being lost.
+
+    :param work: the slow function.
+    :param done: receives the result, or the exception; always runs on the GUI thread, where it may touch widgets.
+    """
+    delivery = _Delivery(cast("Callable[[object], None]", done))
+    _ACTIVE.add(delivery)
+    QThreadPool.globalInstance().start(_Task(work, delivery))
 ```
 
 ## `examples/hnsw_benchmark.py`
@@ -3731,6 +5224,17 @@ def _random_vectors(n: int, dim: int, seed: int) -> list[tuple[float, ...]]:
     return [tuple(rng.gauss(0, 1) for _ in range(dim)) for _ in range(n)]
 
 
+class StopWordTests(unittest.TestCase):
+    def test_question_words_do_not_drive_keyword_search(self) -> None:
+        index = Bm25Index[int]()
+        index.add(1, "Open a clinic for the families who cannot pay.")
+        index.add(2, "She owes a dangerous lender far more money than the ship is worth.")
+        index.add(3, "Her closest friend, who has a boat.")
+        top = [doc for doc, _ in index.search("who has money issues", 3)]
+        self.assertEqual(top[0], 2)
+        self.assertNotIn(1, top)
+
+
 class FlatIndexTests(unittest.TestCase):
     def test_finds_the_closest_and_ignores_zero_vectors(self) -> None:
         index = FlatIndex("i", ["v"])
@@ -3921,6 +5425,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from minirag import consistency
 from minirag import finetune
@@ -3958,6 +5463,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if body["model"] == "broken":
             payload = b'{"unexpected": true}'
+        elif body["model"] == "thinking":
+            message = {"content": None, "reasoning": "let me think"}
+            payload = json.dumps({"choices": [{"message": message, "finish_reason": "length"}]}).encode()
+        elif body["model"] == "switch":
+            payload = json.dumps(
+                {"choices": [{"message": {"content": json.dumps(body["chat_template_kwargs"])}}]}
+            ).encode()
+        elif body["model"] == "limit":
+            payload = json.dumps({"choices": [{"message": {"content": str(body["max_tokens"])}}]}).encode()
         else:
             reply = f"seen {len(body['messages'])} messages; auth={self.headers.get('Authorization')}"
             payload = json.dumps({"choices": [{"message": {"content": reply}}]}).encode()
@@ -3989,6 +5503,22 @@ class LlmTests(unittest.TestCase):
             with self.assertRaises(LlmError):
                 OpenAiChat(url, "broken").complete([{"role": "user", "content": "hi"}])
 
+    def test_a_model_that_only_thinks_is_reported_not_returned_as_none(self) -> None:
+        with _Server() as url, self.assertRaisesRegex(LlmError, "no answer.*finish_reason=length.*thinking"):
+            OpenAiChat(url, "thinking").complete([{"role": "user", "content": "hi"}])
+
+    def test_the_thinking_allowance_is_added_to_the_limit(self) -> None:
+        with _Server() as url:
+            messages = [{"role": "user", "content": "hi"}]
+            assert OpenAiChat(url, "limit").complete(messages, max_tokens=100) == "4196"
+            assert OpenAiChat(url, "limit", thinking_tokens=0).complete(messages, max_tokens=100) == "100"
+
+    def test_thinking_is_switched_off_unless_asked_for(self) -> None:
+        with _Server() as url:
+            messages = [{"role": "user", "content": "hi"}]
+            assert json.loads(OpenAiChat(url, "switch").complete(messages)) == {"enable_thinking": False}
+            assert json.loads(OpenAiChat(url, "switch", think=True).complete(messages)) == {"enable_thinking": True}
+
     def test_unreachable_server_and_bad_url(self) -> None:
         with self.assertRaises(LlmError):
             OpenAiChat("http://127.0.0.1:9/v1", timeout=1).complete([])
@@ -4007,7 +5537,7 @@ class _FixedRetriever:
     def __init__(self, passages: list[Passage]) -> None:
         self.passages = passages
 
-    def retrieve(self, query: str, k: int) -> list[Passage]:  # noqa: ARG002
+    def retrieve(self, query: str, k: int) -> list[Passage]:
         return self.passages[:k]
 
 
@@ -4040,6 +5570,11 @@ class RagTests(unittest.TestCase):
         answer = RagPipeline(_FixedRetriever([]), llm).answer("Anything?")
         assert answer.text == NO_ANSWER
         assert llm.calls == []
+
+    def test_extract_json_ignores_what_follows_the_object(self) -> None:
+        assert extract_json('{"a": 1}\n\nNote: {"b": 2} was also considered.') == {"a": 1}
+        assert extract_json('{see below} {"a": 3}') == {"a": 3}
+        assert extract_json('{"a": 1} trailing }') == {"a": 1}
 
     def test_extract_json_from_chatty_replies(self) -> None:
         assert extract_json('Sure!\n```json\n{"a": [1, 2]}\n```\nDone.') == {"a": [1, 2]}
@@ -4147,6 +5682,16 @@ class BibleTests(unittest.TestCase):
         report = self._bible().sync()
         assert "new.md" in report.problems
 
+    def test_auto_is_semantic_for_a_small_cast_with_a_real_embedder(self) -> None:
+        bible = self._bible()
+        bible.sync()
+        query = "bribes lighthouse"
+        assert bible.search(query, 5) == bible.search(query, 5, "hybrid")  # the hashing embedder needs keywords
+        bible.embedder.name = "mlx-pretend"
+        assert bible.search(query, 5) == bible.search(query, 5, "semantic")
+        with mock.patch("minirag.bible.SMALL_CAST_CHUNKS", 1):
+            assert bible.search(query, 5) == bible.search(query, 5, "hybrid")
+
     def test_search_modes(self) -> None:
         bible = self._bible()
         bible.sync()
@@ -4238,6 +5783,18 @@ class ConsistencyTests(unittest.TestCase):
         )
         assert consistency.check_pair(ScriptedChat(['{"issues": "none"}']), a, b) == []
 
+    def test_a_pair_issue_must_quote_both_characters(self) -> None:
+        ada, marek = self.bible.character("ada-vale.md"), self.bible.character("marek-holt.md")
+        inside_ada = '{"issues": [{"description": "x", "quotes": ["Ada lives alone and never leaves the island."]}]}'
+        assert consistency.check_pair(ScriptedChat([inside_ada]), ada, marek) == []
+
+    def test_check_all_reports_the_same_contradiction_once(self) -> None:
+        reply = '{"issues": [{"description": "x", "quotes": ["Notes: Ada lives alone and never leaves the island."]}]}'
+        again = '{"issues": [{"description": "y", "quotes": ["ada lives alone and never leaves the island"]}]}'
+        llm = ScriptedChat(lambda messages: reply if "# Ada Vale" in messages[1]["content"][:12] else again)
+        found = consistency.check_all(llm, self.bible)
+        assert [i.description for i in found] == ["x"]
+
     def test_check_all_runs_every_check(self) -> None:
         llm = ScriptedChat(lambda _: '{"issues": []}')
         assert consistency.check_all(llm, self.bible) == []
@@ -4302,6 +5859,60 @@ class FinetuneTests(unittest.TestCase):
         assert finetune.run(["python3", "-c", "raise SystemExit(3)"]) == 3
 
 
+class AutoEmbedderTests(unittest.TestCase):
+    def test_auto_uses_mlx_when_it_works(self) -> None:
+        fake = HashingEmbedder(8)
+        with mock.patch("minirag.factory._mlx_embedder", return_value=fake):
+            assert make_embedder("auto") is fake
+
+    def test_auto_falls_back_to_hashing_and_says_so(self) -> None:
+        with (
+            mock.patch("minirag.factory._mlx_embedder", side_effect=OSError("no network")),
+            self.assertWarnsRegex(UserWarning, "hashing embedder.*no network|no network.*hashing embedder"),
+        ):
+            assert make_embedder("auto").name.startswith("hashing")
+
+    def test_the_command_line_default_is_auto(self) -> None:
+        with (
+            mock.patch("minirag.factory._mlx_embedder", side_effect=ImportError("none")),
+            self.assertWarns(UserWarning),
+        ):
+            assert main(["sync", self.make_vault()]) == 0
+
+    def make_vault(self) -> str:
+        folder = tempfile.mkdtemp()
+        write_demo(Path(folder))
+        return folder
+
+
+class MlxHookTests(unittest.TestCase):
+    def test_missing_mlx_libraries_say_where_it_runs(self) -> None:
+        error = ModuleNotFoundError("No module named 'mlx_embeddings'", name="mlx_embeddings")
+        with (
+            mock.patch("minirag.mlx_backend.MlxEmbedder", side_effect=error),
+            self.assertRaisesRegex(ImportError, "Apple Silicon"),
+        ):
+            make_embedder("mlx")
+
+    def test_other_missing_modules_are_not_hidden(self) -> None:
+        error = ModuleNotFoundError("No module named 'something'", name="something")
+        with (
+            mock.patch("minirag.mlx_backend.MlxEmbedder", side_effect=error),
+            self.assertRaisesRegex(ModuleNotFoundError, "something"),
+        ):
+            make_embedder("mlx")
+
+    def test_app_command_starts_the_window(self) -> None:
+        with mock.patch("minirag.ui.app.run", return_value=0) as run:
+            self.assertEqual(main(["app", self.make_vault(), "--embedder", "hashing"]), 0)
+        run.assert_called_once()
+
+    def make_vault(self) -> str:
+        folder = tempfile.mkdtemp()
+        write_demo(Path(folder))
+        return folder
+
+
 class CliTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp())
@@ -4312,8 +5923,23 @@ class CliTests(unittest.TestCase):
     def run_cli(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = main(argv)
+            status = main([*argv, "--embedder", "hashing"] if argv and argv[0] not in {"demo", "app"} else argv)
         return status, out.getvalue(), err.getvalue()
+
+    def test_the_index_is_kept_in_the_vault_unless_told_otherwise(self) -> None:
+        kept = Path(self.vault) / ".minirag"
+        assert "added 8" in self.run_cli("sync", self.vault)[1]
+        assert kept.is_dir()
+        assert "added 0" in self.run_cli("sync", self.vault)[1]
+        elsewhere = Path(tempfile.mkdtemp())
+        self.run_cli("sync", self.vault, "--state", str(elsewhere))
+        assert any(elsewhere.iterdir())
+
+    def test_no_state_keeps_nothing(self) -> None:
+        vault = tempfile.mkdtemp()
+        write_demo(Path(vault))
+        assert "added 8" in self.run_cli("sync", vault, "--no-state")[1]
+        assert not (Path(vault) / ".minirag").exists()
 
     def test_sync_search_similar_map_eval(self) -> None:
         assert "added 8" in self.run_cli("sync", self.vault)[1]
@@ -4351,6 +5977,688 @@ class CliTests(unittest.TestCase):
         assert make_embedder("hashing:32").dim == 32
         with self.assertRaises(ValueError):
             make_embedder("nope")
+```
+
+## `tests/test_app.py`
+
+```python
+"""Test the application model: everything the window does, without a window."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from minirag.appmodel import MODES
+from minirag.appmodel import AppModel
+from minirag.appmodel import ConflictError
+from minirag.appmodel import body_markdown
+from minirag.appmodel import describe_answer
+from minirag.appmodel import describe_evaluation
+from minirag.appmodel import describe_issues
+from minirag.appmodel import highlight_ranges
+from minirag.appmodel import highlighted_lines
+from minirag.appmodel import scale_points
+from minirag.bible import CharacterBible
+from minirag.consistency import Issue
+from minirag.demo import write_demo
+from minirag.embedders import HashingEmbedder
+from minirag.llm import ScriptedChat
+from minirag.rag import Answer
+from minirag.rag import Passage
+
+
+def make_model(*, llm: ScriptedChat | None = None) -> AppModel:
+    folder = Path(tempfile.mkdtemp())
+    write_demo(folder)
+    return AppModel(CharacterBible(folder, HashingEmbedder(), llm=llm))
+
+
+class HighlightTests(unittest.TestCase):
+    def test_finds_text_across_line_breaks(self) -> None:
+        self.assertEqual(highlight_ranges("a b\nc d", ["b c"]), ((2, 3),))
+
+    def test_counts_in_utf16_units(self) -> None:
+        self.assertEqual(highlight_ranges("😀 x", ["x"]), ((3, 1),))
+
+    def test_ignores_empty_and_missing_snippets(self) -> None:
+        self.assertEqual(highlight_ranges("abc", ["", "zzz"]), ())
+
+    def test_special_characters_are_literal(self) -> None:
+        self.assertEqual(highlight_ranges("a.b (c)", ["(c)"]), ((4, 3),))
+
+
+class ScaleTests(unittest.TestCase):
+    def test_points_fill_the_area_inside_the_margin(self) -> None:
+        self.assertEqual(
+            scale_points([(-1.0, 3.0), (1.0, 5.0), (0.0, 4.0)], 200, 100, 20), [(20, 20), (180, 80), (100, 50)]
+        )
+
+    def test_degenerate_axes_sit_in_the_middle(self) -> None:
+        self.assertEqual(scale_points([(1.0, 1.0), (1.0, 2.0)], 100, 100, 10), [(50, 10), (50, 90)])
+        self.assertEqual(scale_points([], 100, 100), [])
+
+
+class ModelTests(unittest.TestCase):
+    def test_listing_is_sorted_by_name(self) -> None:
+        names = [name for _, name in make_model().listing()]
+        self.assertEqual(names, sorted(names, key=str.lower))
+        self.assertEqual(len(names), 8)
+
+    def test_search_returns_distinct_paths_and_highlights_the_open_character(self) -> None:
+        model = make_model()
+        result = model.search("who takes bribes?", mode="keyword")
+        self.assertEqual(result.paths[0], "marek-holt.md")
+        view = model.open("marek-holt.md", result.hits)
+        self.assertTrue(view.highlights)
+        start, length = view.highlights[0]
+        self.assertIn("bribe", view.text[start : start + length].lower())
+        self.assertFalse(model.open("ada-vale.md", result.hits).highlights)
+
+    def test_open_gives_name_text_and_no_portrait(self) -> None:
+        view = make_model().open("ada-vale.md")
+        self.assertEqual(view.name, "Ada Vale")
+        self.assertIn("## Goal", view.text)
+        self.assertIsNone(view.portrait)
+
+    def test_save_writes_reindexes_and_reports_problems(self) -> None:
+        model = make_model()
+        view = model.open("ada-vale.md")
+        problems = model.save("ada-vale.md", view.text + "\n## Secret\nShe keeps a parrot named Biscuit.\n")
+        self.assertEqual(problems, ())
+        self.assertEqual(model.search("parrot", mode="keyword").paths[0], "ada-vale.md")
+        self.assertTrue(model.save("ada-vale.md", "---\nname: Ada\nbroken line\n---\n## Goal\nx\n"))
+
+    def test_save_refuses_to_overwrite_a_change_made_on_disk(self) -> None:
+        model = make_model()
+        view = model.open("ada-vale.md")
+        (model.bible.folder / "ada-vale.md").write_text("changed elsewhere", encoding="utf-8")
+        with self.assertRaises(ConflictError):
+            model.save("ada-vale.md", view.text + "mine")
+        model.save("ada-vale.md", view.text + "mine", overwrite=True)
+        self.assertTrue((model.bible.folder / "ada-vale.md").read_text().endswith("mine"))
+
+    def test_save_does_not_leave_temporary_files(self) -> None:
+        model = make_model()
+        model.save("ada-vale.md", model.open("ada-vale.md").text)
+        self.assertEqual(list(model.bible.folder.glob("*.tmp")), [])
+
+    def test_create_makes_a_new_file_with_a_free_name(self) -> None:
+        model = make_model()
+        first = model.create("Dr. Eve Stone", "mentor")
+        second = model.create("Dr. Eve Stone")
+        self.assertEqual((first, second), ("dr-eve-stone.md", "dr-eve-stone-2.md"))
+        self.assertEqual(len(model.listing()), 10)
+        self.assertEqual(model.create("!!!"), "character.md")
+
+    def test_similar_and_map(self) -> None:
+        model = make_model()
+        self.assertEqual(len(model.similar("ada-vale.md", 3)), 3)
+        self.assertEqual({p.path for p in model.cast_map()}, {path for path, _ in model.listing()})
+
+    def test_sync_picks_up_outside_edits(self) -> None:
+        model = make_model()
+        (model.bible.folder / "ines-calloway.md").unlink()
+        self.assertEqual(model.sync().removed, ["ines-calloway.md"])
+
+    def test_evaluate_needs_a_benchmark(self) -> None:
+        model = make_model()
+        reports = model.evaluate()
+        self.assertEqual(tuple(reports), MODES)
+        table = describe_evaluation(reports).splitlines()
+        self.assertEqual(table[0], "| Metric | keyword | semantic | hybrid |")
+        self.assertTrue(any(line.startswith("| recall@5 |") for line in table))
+        self.assertTrue(all("**" in line for line in table if line.startswith("| mrr |")))
+        (model.bible.folder / "benchmark.jsonl").unlink()
+        with self.assertRaises(FileNotFoundError):
+            model.evaluate()
+
+    def test_check_and_ask_need_a_language_model(self) -> None:
+        model = make_model()
+        self.assertFalse(model.has_llm)
+        with self.assertRaises(RuntimeError):
+            model.check()
+        with self.assertRaises(RuntimeError):
+            model.ask("who?")
+
+    def test_check_and_ask_with_a_model(self) -> None:
+        model = make_model(llm=ScriptedChat(lambda _: '{"issues": []}'))
+        self.assertTrue(model.has_llm)
+        self.assertEqual(model.check(), [])
+        answering = make_model(llm=ScriptedChat(["Marek takes bribes [1]."]))
+        answer = answering.ask("who takes bribes?")
+        self.assertEqual(answer.cited, (1,))
+
+
+class DescribeTests(unittest.TestCase):
+    def test_issues(self) -> None:
+        issue = Issue(("a.md", "b.md"), "A lives alone, B visits A.", ("lives alone", "visits"))
+        text = describe_issues([issue], {"a.md": "Ada", "b.md": "Bram"})
+        self.assertIn("Ada and Bram: A lives alone", text)
+        self.assertIn('"visits"', text)
+        self.assertEqual(describe_issues([], {}), "No contradictions found.")
+
+    def test_body_markdown_and_highlighted_lines(self) -> None:
+        self.assertEqual(body_markdown("---\r\nname: A\r\n---\r\n\r\n## Goal\r\nx"), "## Goal\r\nx")
+        self.assertEqual(body_markdown("---\nname: A\n---"), "")
+        self.assertEqual(highlighted_lines("one\ntwo three", [(0, 7)]), ["one", "two"])
+
+    def test_answer_as_markdown(self) -> None:
+        shown = (Passage("1", "A · Goal", "x"), Passage("2", "Noor · Motivation", "y", 0.5))
+        text = describe_answer(Answer("A [1].", shown, (1,), ()), markdown=True)
+        self.assertEqual(
+            text.splitlines()[2:],
+            [
+                "**Sources**",
+                "",
+                "- [1] A · Goal",
+                "",
+                "**Retrieved, not cited**",
+                "",
+                "- [2] Noor · Motivation (0.500)",
+            ],
+        )
+
+    def test_answer(self) -> None:
+        passages = (Passage("1", "Marek · Goal", "x"),)
+        text = describe_answer(Answer("Yes [1] [4].", passages, (1,), (4,)))
+        self.assertIn("[1] Marek · Goal", text)
+        self.assertIn("[4]", text.splitlines()[-1])
+        shown = (Passage("1", "A · Goal", "x"), Passage("2", "Noor · Motivation", "y", 0.6123))
+        self.assertIn(
+            "Retrieved, not cited:\n[2] Noor · Motivation (0.612)", describe_answer(Answer("A [1].", shown, (1,), ()))
+        )
+        self.assertEqual(describe_answer(Answer("I don't know.", (), (), ())), "I don't know.")
+```
+
+## `tests/test_ui.py`
+
+```python
+"""Drive the real Qt window, offscreen, with the real model underneath."""
+
+import os
+import time
+import unittest
+from collections.abc import Callable
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.*=false")
+
+from PySide6.QtCore import QBuffer
+from PySide6.QtCore import QPoint
+from PySide6.QtCore import Qt
+from PySide6.QtCore import QThreadPool
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QImage
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QMessageBox
+
+from minirag.llm import ScriptedChat
+from minirag.ui import app as app_module
+from minirag.ui import theme
+from minirag.ui import window as window_module
+from minirag.ui import worker as worker_module
+from minirag.ui.dialogs import ask_text
+from minirag.ui.dialogs import confirm
+from minirag.ui.mapview import MapView
+from minirag.ui.window import MainWindow
+from minirag.ui.window import embedder_note
+from minirag.ui.window import make_text
+from minirag.ui.window import mark
+from minirag.ui.worker import run_in_background
+from tests.test_app import make_model
+
+APP = QApplication.instance() or QApplication([])
+
+
+def wait_for(condition: Callable[[], object], seconds: float = 10.0) -> None:
+    end = time.monotonic() + seconds
+    while not condition() and time.monotonic() < end:
+        QApplication.processEvents()
+        QThreadPool.globalInstance().waitForDone(10)
+    assert condition(), "timed out"
+
+
+def launch(llm: ScriptedChat | None = None) -> MainWindow:
+    window = MainWindow(make_model(llm=llm))
+    window.show()
+    return window
+
+
+def png() -> bytes:
+    image = QImage(4, 4, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.red)
+    buffer = QBuffer()
+    buffer.open(QBuffer.OpenModeFlag.WriteOnly)
+    image.save(buffer, "PNG")
+    return bytes(buffer.data())
+
+
+def click_later(label: str) -> None:
+    """Press the button of the modal dialog that is open, once the dialog's event loop runs."""
+
+    def press() -> None:
+        box = APP.activeModalWidget()
+        assert isinstance(box, QMessageBox)
+        next(b for b in box.buttons() if b.text() == label).click()
+
+    QTimer.singleShot(50, press)
+
+
+class LaunchTests(unittest.TestCase):
+    def test_window_opens_on_the_first_character(self) -> None:
+        window = launch()
+        self.assertEqual(window.sidebar.count(), 8)
+        self.assertEqual(window.sidebar.currentRow(), 0)
+        self.assertEqual(window.current.path, window.rows[0][0])
+        self.assertIn(window.current.name, window.editor.toPlainText())
+        self.assertEqual(window.name_label.text(), window.current.name)
+
+    def test_the_tab_decides_between_search_and_ask(self) -> None:
+        window = launch()
+        self.assertEqual((window.mode, window.search.placeholderText()), ("search", "Search characters"))
+        window.tabs.setCurrentIndex(1)
+        self.assertEqual((window.mode, window.search.placeholderText()), ("ask", "Ask about the cast"))
+        window.tabs.setCurrentIndex(2)
+        self.assertEqual(window.mode, "search")
+
+    def test_an_empty_vault_opens_empty(self) -> None:
+        model = make_model()
+        for path, _ in model.listing():
+            (model.bible.folder / path).unlink()
+        model.sync()
+        window = MainWindow(model)
+        self.assertIsNone(window.current)
+        self.assertEqual(window.sidebar.count(), 0)
+
+    def test_clicking_the_sidebar_opens_that_character(self) -> None:
+        window = launch()
+        window.sidebar.setCurrentRow(2)
+        self.assertEqual(window.current.path, window.rows[2][0])
+
+
+class SearchTests(unittest.TestCase):
+    def test_typing_marks_matches_and_opens_the_best(self) -> None:
+        window = launch()
+        window.search.setText("who takes bribes?")
+        self.assertTrue(window.matched)
+        self.assertEqual(window.current.path, window.result.paths[0])
+        self.assertTrue(window.editor.extraSelections())
+        marked = [i for i in range(window.sidebar.count()) if window.sidebar.item(i).font().bold()]
+        self.assertEqual(len(marked), len(window.matched))
+
+    def test_empty_search_clears_the_marks(self) -> None:
+        window = launch()
+        window.search.setText("bribes")
+        window.search.setText("  ")
+        self.assertEqual(window.matched, set())
+
+    def test_typing_in_ask_mode_waits_for_enter(self) -> None:
+        window = launch()
+        window.tabs.setCurrentIndex(1)
+        window.search.setText("bribes")
+        self.assertEqual(window.matched, set())
+
+    def test_enter_asks_the_model_and_shows_the_answer(self) -> None:
+        window = launch(ScriptedChat(["Marek Holt takes bribes [1]."]))
+        window.tabs.setCurrentIndex(1)
+        window.search.setText("Who takes bribes?")
+        window.search.returnPressed.emit()
+        wait_for(lambda: "Marek Holt takes bribes" in window.answer.toPlainText())
+        self.assertEqual(window.tabs.currentIndex(), 1)
+        self.assertTrue(window.matched)
+
+    def test_an_empty_question_is_ignored(self) -> None:
+        window = launch()
+        window.ask("")
+        self.assertNotIn("Thinking", window.answer.toPlainText())
+
+    def test_a_failing_model_is_reported_not_raised(self) -> None:
+        window = launch()
+        window.tabs.setCurrentIndex(1)
+        window.search.setText("Who?")
+        window.search.returnPressed.emit()
+        wait_for(lambda: "Could not answer" in window.answer.toPlainText())
+
+    def test_enter_in_search_mode_searches(self) -> None:
+        window = launch()
+        window.search.blockSignals(True)
+        window.search.setText("bribes")
+        window.search.blockSignals(False)
+        window.search.returnPressed.emit()
+        self.assertTrue(window.matched)
+
+
+class EditTests(unittest.TestCase):
+    def test_typing_enables_save_and_save_writes_the_file(self) -> None:
+        window = launch()
+        self.assertFalse(window.save_button.isEnabled())
+        window.editor.appendPlainText("## Habit\nHums.")
+        self.assertTrue(window.save_button.isEnabled())
+        window.save_button.click()
+        self.assertFalse(window.save_button.isEnabled())
+        self.assertIn("Hums.", (window.model.bible.folder / window.current.path).read_text())
+
+    def test_saving_a_new_name_updates_the_sidebar(self) -> None:
+        window = launch()
+        window.editor.setPlainText("---\nname: Zed\n---\n\n## Role\nx\n")
+        window.editor.document().setModified(True)
+        self.assertTrue(window.save())
+        self.assertIn("Zed", [window.sidebar.item(i).text() for i in range(window.sidebar.count())])
+
+    def test_conflict_keep_mine_overwrites(self) -> None:
+        window = launch()
+        path = window.current.path
+        (window.model.bible.folder / path).write_text("changed elsewhere\n")
+        window.editor.setPlainText("mine\n")
+        with patch.object(window_module, "confirm", return_value="first"):
+            self.assertTrue(window.save())
+        self.assertEqual((window.model.bible.folder / path).read_text(), "mine\n")
+
+    def test_conflict_load_disk_discards_edits(self) -> None:
+        window = launch()
+        path = window.current.path
+        (window.model.bible.folder / path).write_text("---\nname: Theirs\n---\n\n## Role\nx\n")
+        window.editor.setPlainText("mine\n")
+        with patch.object(window_module, "confirm", return_value="second"):
+            self.assertFalse(window.save())
+        self.assertEqual(window.current.name, "Theirs")
+        self.assertFalse(window.editor.document().isModified())
+
+    def test_conflict_cancel_keeps_the_edits(self) -> None:
+        window = launch()
+        (window.model.bible.folder / window.current.path).write_text("changed elsewhere\n")
+        window.editor.setPlainText("mine\n")
+        with patch.object(window_module, "confirm", return_value="cancel"):
+            self.assertFalse(window.save())
+        self.assertEqual(window.editor.toPlainText(), "mine\n")
+
+    def test_leaving_with_unsaved_edits_asks(self) -> None:
+        window = launch()
+        window.editor.appendPlainText("x")
+        with patch.object(window_module, "confirm", return_value="cancel"):
+            self.assertFalse(window.leave())
+        with patch.object(window_module, "confirm", return_value="second"):
+            self.assertTrue(window.leave())
+
+    def test_cancelling_keeps_the_current_character_when_clicking_another(self) -> None:
+        window = launch()
+        first = window.current.path
+        window.editor.appendPlainText("x")
+        with patch.object(window_module, "confirm", return_value="cancel"):
+            window.sidebar.setCurrentRow(3)
+        self.assertEqual(window.current.path, first)
+        self.assertEqual(window.sidebar.currentRow(), 0)
+
+    def test_saving_before_leaving(self) -> None:
+        window = launch()
+        window.editor.appendPlainText("## Habit\nHums.")
+        with patch.object(window_module, "confirm", return_value="first"):
+            window.sidebar.setCurrentRow(1)
+        self.assertEqual(window.current.path, window.rows[1][0])
+
+    def test_closing_with_unsaved_edits_can_be_cancelled(self) -> None:
+        window = launch()
+        window.editor.appendPlainText("x")
+        with patch.object(window_module, "confirm", return_value="cancel"):
+            self.assertFalse(window.close())
+        with patch.object(window_module, "confirm", return_value="second"):
+            self.assertTrue(window.close())
+
+    def test_new_character_creates_and_opens_it(self) -> None:
+        window = launch()
+        with patch.object(window_module, "ask_text", return_value="Zed Quill"):
+            window.new_character()
+        self.assertEqual(window.current.name, "Zed Quill")
+        self.assertEqual(window.sidebar.count(), 9)
+
+    def test_new_character_cancelled(self) -> None:
+        window = launch()
+        with patch.object(window_module, "ask_text", return_value=None):
+            window.new_character()
+        self.assertEqual(window.sidebar.count(), 8)
+
+    def test_edits_made_elsewhere_are_picked_up(self) -> None:
+        window = launch()
+        folder = window.model.bible.folder
+        window.refresh_from_disk()  # nothing changed: nothing happens
+        (folder / window.current.path).write_text("---\nname: Renamed\n---\n\n## Role\nx\n")
+        window.refresh_from_disk()
+        self.assertEqual(window.current.name, "Renamed")
+        (folder / window.current.path).unlink()
+        window.refresh_from_disk()
+        self.assertIsNone(window.current)
+
+    def test_edits_made_elsewhere_do_not_clobber_unsaved_edits(self) -> None:
+        window = launch()
+        window.editor.setPlainText("mine\n")
+        window.editor.document().setModified(True)
+        (window.model.bible.folder / window.current.path).write_text("---\nname: Other\n---\n\n## Role\nx\n")
+        window.refresh_from_disk()
+        self.assertEqual(window.editor.toPlainText(), "mine\n")
+        self.assertIn("saving will ask", window.statusBar().currentMessage())
+
+    def test_a_new_file_elsewhere_appears_in_the_list(self) -> None:
+        window = launch()
+        (window.model.bible.folder / "new-one.md").write_text("---\nname: New One\n---\n\n## Role\nx\n")
+        window.refresh_from_disk()
+        self.assertEqual(window.sidebar.count(), 9)
+
+
+class SheetTests(unittest.TestCase):
+    def test_similar_menu_lists_and_opens(self) -> None:
+        window = launch()
+        window.similar_menu.aboutToShow.emit()
+        actions = window.similar_menu.actions()
+        self.assertEqual(len(actions), 5)
+        self.assertRegex(actions[0].text(), r"^.+\t\d\.\d\d$")
+        actions[0].trigger()
+        self.assertNotEqual(window.current.path, window.rows[0][0])
+
+    def test_similar_menu_is_empty_without_a_character(self) -> None:
+        window = launch()
+        window.current = None
+        window.fill_similar()
+        self.assertEqual(window.similar_menu.actions(), [])
+
+    def test_map_dialog_and_selection(self) -> None:
+        window = launch()
+        window.show_map()
+        view = window.dialog.findChild(MapView)
+        view.resize(600, 400)
+        self.assertFalse(view.grab().isNull())
+        x, y = view.positions()[2]
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=QPoint(round(x), round(y)))
+        self.assertEqual(window.current.path, view.points[2].path)
+        self.assertFalse(window.dialog.isVisible())
+
+    def test_every_label_fits_inside_the_map(self) -> None:
+        window = launch()
+        window.show_map()
+        view = window.dialog.findChild(MapView)
+        view.resize(600, 400)
+        widest = max(len(p.name) for p in view.points) * 8
+        self.assertTrue(all(x + widest < view.width() for x, _ in view.positions()))
+
+    def test_clicking_empty_space_on_the_map_selects_nothing(self) -> None:
+        window = launch()
+        window.show_map()
+        view = window.dialog.findChild(MapView)
+        view.resize(600, 400)
+        before = window.current.path
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
+        self.assertEqual(window.current.path, before)
+
+    def test_check_runs_in_the_background(self) -> None:
+        window = launch(ScriptedChat(lambda _m: '{"issues": []}'))
+        window.show_check()
+        wait_for(window.busy.isHidden)
+        self.assertNotIn("This can take", window.check_text.toPlainText())
+
+    def test_check_without_a_model_says_so(self) -> None:
+        window = launch()
+        window.show_check()
+        wait_for(lambda: "Could not check" in window.check_text.toPlainText())
+
+    def test_evaluation(self) -> None:
+        window = launch()
+        window.run_evaluation()
+        wait_for(lambda: window.tabs.currentIndex() == 2)
+        self.assertIn("keyword", window.evaluation.toPlainText())
+
+    def test_evaluation_without_a_benchmark_says_so(self) -> None:
+        window = launch()
+        (window.model.bible.folder / "benchmark.jsonl").unlink()
+        window.run_evaluation()
+        wait_for(lambda: window.tabs.currentIndex() == 2)
+        self.assertNotIn("keyword", window.evaluation.toPlainText())
+
+    def test_focus_search(self) -> None:
+        window = launch()
+        window.focus_search()
+        window.search.setText("abc")
+        window.focus_search()
+        self.assertEqual(window.search.selectedText(), "abc")
+
+
+class ViewTests(unittest.TestCase):
+    def test_portrait(self) -> None:
+        window = launch()
+        window._show_portrait(png())
+        self.assertFalse(window.portrait.pixmap().isNull())
+        window._show_portrait(b"not an image")
+        self.assertTrue(window.portrait.pixmap().isNull())
+        window._show_portrait(None)
+        self.assertTrue(window.portrait.pixmap().isNull())
+
+    def test_marks_count_in_utf16_units(self) -> None:
+        edit = make_text(editable=False)
+        edit.setPlainText("🙂 Ada")
+        mark(edit, [(3, 3)])
+        selections = edit.extraSelections()
+        self.assertEqual(selections[0].cursor.selectedText(), "Ada")
+
+    def test_marking_nothing_clears_the_marks(self) -> None:
+        edit = make_text(editable=False)
+        edit.setPlainText("abc")
+        mark(edit, [(0, 1)])
+        mark(edit, [])
+        self.assertEqual(edit.extraSelections(), [])
+
+
+class ReaderTests(unittest.TestCase):
+    def test_the_character_is_drawn_as_markdown_without_front_matter(self) -> None:
+        window = launch()
+        shown = window.reader.toPlainText()
+        self.assertIn("Goal", shown)
+        self.assertNotIn("##", shown)
+        self.assertNotIn("demo-ada-vale", shown)
+        self.assertIs(window.page.currentWidget(), window.reader)
+        self.assertIn("<h2", window.reader.toHtml())
+
+    def test_the_edit_button_switches_to_the_source(self) -> None:
+        window = launch()
+        window.edit_button.click()
+        self.assertIs(window.page.currentWidget(), window.editor)
+        window.edit_button.click()
+        self.assertIs(window.page.currentWidget(), window.reader)
+
+    def test_edits_show_in_the_reading_view(self) -> None:
+        window = launch()
+        window.editor.appendPlainText("## Habit\nHums while working.")
+        self.assertIn("Hums while working.", window.reader.toPlainText())
+
+    def test_search_matches_are_highlighted_in_the_reading_view(self) -> None:
+        window = launch()
+        window.search.setText("lighthouse")
+        self.assertTrue(window.reader.extraSelections())
+
+    def test_a_new_character_opens_for_editing(self) -> None:
+        window = launch()
+        with patch.object(window_module, "ask_text", return_value="Zed Quill"):
+            window.new_character()
+        self.assertIs(window.page.currentWidget(), window.editor)
+
+
+class ClosedWindowTests(unittest.TestCase):
+    def test_a_result_for_a_closed_window_is_dropped_quietly(self) -> None:
+        from shiboken6 import delete
+
+        delivery = worker_module._Delivery(lambda _result: None)
+        task = worker_module._Task(lambda: 1, delivery)
+        delete(delivery)
+        task.run()
+
+
+class ThemeTests(unittest.TestCase):
+    def test_the_style_sheet_is_applied_and_names_real_widgets(self) -> None:
+        app = QApplication.instance() or QApplication([])
+        theme.apply(app)
+        self.assertIn("QLabel#title", app.styleSheet())
+        window = launch()
+        self.assertEqual(window.name_label.objectName(), "title")
+        self.assertEqual(window.save_button.objectName(), "primary")
+
+
+class EmbedderNoteTests(unittest.TestCase):
+    def test_the_toy_embedder_is_called_out(self) -> None:
+        self.assertIn("--embedder mlx", embedder_note("hashing-256"))
+        self.assertEqual(embedder_note("mlx-all-MiniLM"), "Embedder: mlx-all-MiniLM")
+
+    def test_the_window_shows_it(self) -> None:
+        window = launch()
+        labels = [w.text() for w in window.statusBar().findChildren(QLabel)]
+        self.assertTrue(any("Embedder: hashing" in text for text in labels))
+
+
+class AppTests(unittest.TestCase):
+    def test_run_shows_the_window_and_runs_the_loop(self) -> None:
+        with patch.object(QApplication, "exec", return_value=7):
+            self.assertEqual(app_module.run(make_model()), 7)
+        APP.applicationStateChanged.emit(Qt.ApplicationState.ApplicationActive)
+        APP.applicationStateChanged.emit(Qt.ApplicationState.ApplicationInactive)
+
+
+class WorkerTests(unittest.TestCase):
+    def test_result_arrives_on_the_gui_thread(self) -> None:
+        results: list[object] = []
+        run_in_background(lambda: 41 + 1, results.append)
+        wait_for(lambda: results)
+        self.assertEqual(results, [42])
+
+    def test_an_exception_is_handed_over(self) -> None:
+        results: list[object] = []
+
+        def fail() -> int:
+            raise ValueError("no")
+
+        run_in_background(fail, results.append)
+        wait_for(lambda: results)
+        self.assertIsInstance(results[0], ValueError)
+
+
+class DialogTests(unittest.TestCase):
+    def test_confirm_returns_the_button_pressed(self) -> None:
+        for label, expected in (("Save", "first"), ("Discard", "second"), ("Cancel", "cancel")):
+            click_later(label)
+            self.assertEqual(confirm(None, "Save?", "detail", "Save", "Discard"), expected)
+
+    def test_ask_text(self) -> None:
+        def type_and_accept() -> None:
+            dialog = APP.activeModalWidget()
+            dialog.setTextValue("  Zed  ")
+            dialog.accept()
+
+        QTimer.singleShot(50, type_and_accept)
+        self.assertEqual(ask_text(None, "Name?", "Create"), "Zed")
+
+    def test_ask_text_cancelled_or_empty(self) -> None:
+        QTimer.singleShot(50, lambda: APP.activeModalWidget().reject())
+        self.assertIsNone(ask_text(None, "Name?", "Create"))
+        QTimer.singleShot(50, lambda: APP.activeModalWidget().accept())
+        self.assertIsNone(ask_text(None, "Name?", "Create"))
 ```
 
 ---

@@ -30,6 +30,17 @@ def _random_vectors(n: int, dim: int, seed: int) -> list[tuple[float, ...]]:
     return [tuple(rng.gauss(0, 1) for _ in range(dim)) for _ in range(n)]
 
 
+class StopWordTests(unittest.TestCase):
+    def test_question_words_do_not_drive_keyword_search(self) -> None:
+        index = Bm25Index[int]()
+        index.add(1, "Open a clinic for the families who cannot pay.")
+        index.add(2, "She owes a dangerous lender far more money than the ship is worth.")
+        index.add(3, "Her closest friend, who has a boat.")
+        top = [doc for doc, _ in index.search("who has money issues", 3)]
+        self.assertEqual(top[0], 2)
+        self.assertNotIn(1, top)
+
+
 class FlatIndexTests(unittest.TestCase):
     def test_finds_the_closest_and_ignores_zero_vectors(self) -> None:
         index = FlatIndex("i", ["v"])

@@ -30,11 +30,13 @@ class Passage:
     :param id: a stable identifier.
     :param title: a short label shown in citations.
     :param text: the passage itself.
+    :param score: how well the retriever matched it to the question; ``None`` if unknown.
     """
 
     id: str
     title: str
     text: str
+    score: float | None = None
 
 
 class Retriever(Protocol):
@@ -139,17 +141,25 @@ class RagPipeline:
 def extract_json(text: str) -> object:
     r"""Pull the first JSON object out of a model's reply, which may wrap it in prose or code fences.
 
+    The object may be followed by more text, even by more braces, and the first ``{`` may not start the object
+    (a note such as ``{see below}`` can come first).
+
     >>> extract_json('Sure! ```json\\n{"ok": true}\\n``` Done.')
     {'ok': True}
+    >>> extract_json('{"a": 1}\\n\\nNote: {"a": 1} is the only issue.')
+    {'a': 1}
 
     :param text: the reply.
     :return: the decoded value.
     :raises LlmError: if no valid JSON object is found.
     """
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
-        raise LlmError("no JSON object in the reply")
-    try:
-        return json.loads(text[start : end + 1])
-    except ValueError as error:
-        raise LlmError(f"invalid JSON in the reply: {error}") from error
+    decoder = json.JSONDecoder()
+    error: ValueError | None = None
+    for start in (i for i, char in enumerate(text) if char == "{"):
+        try:
+            return decoder.raw_decode(text, start)[0]
+        except ValueError as problem:
+            error = error or problem
+    if error is None:
+        raise LlmError(f"no JSON object in the reply, which began: {text[:120]!r}")
+    raise LlmError(f"invalid JSON in the reply: {error}; it began: {text[:120]!r}") from error
